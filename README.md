@@ -83,6 +83,8 @@ Then run:
 
 RENDER writes an HTML file with the same name for you to review.
 
+Debug files carry no timestamps. RENDER works out their length from the DASH media segments in the capture (MPD `availabilityStartTime` plus segment numbering), which also gives the wall-clock time of the media. Give `-t <length>` (e.g. `-t 3:30`) to set the length yourself instead. The media time comes from the station's encoder clock, so it is only as accurate as that clock.
+
 ## Feedback
 
 RENDER is highly experimental. If any output looks questionable, or you have questions or comments, reach me by e-mail at webmaster@rabbitears.info or on the [RabbitEars Discord](https://discord.gg/tnamT4eccd).

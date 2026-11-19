@@ -47,6 +47,7 @@
 #include "utility.h"
 #include "mmt.h"
 #include "egps.h"
+#include "mpd_timing.h"
 
 // Forward declaration for STLTP L1 parsing
 // We'll write the base64 to a temp file and use the existing parser
@@ -218,6 +219,8 @@ typedef struct MpdAdaptationSet {
 // For MPD: Top-level container
 typedef struct {
     char publishTime[64];
+    char availabilityStartTime[64];
+    char periodStart[32];
     char profiles[256];
     char type[32];
     char minBufferTime[32];
@@ -419,6 +422,7 @@ static double g_rate_window_s = 0.0;               // set on first use
 // timestamps). 0 = not given: those inputs then show no bitrates at all.
 static double g_user_duration_s = 0.0;
 static int g_timing_estimated = 0;   // packet times derived from -t by byte position
+static int g_duration_from_segments = 0;  // debug input: length taken from DASH segment timing, not -t
 static uint32_t* g_total_rate_bins = NULL;
 static uint32_t g_total_rate_bin_count = 0, g_total_rate_bin_cap = 0;
 
@@ -1002,7 +1006,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "  -d           Print debug / diagnostic messages to the console.\n");
         fprintf(stderr, "  -t <length>  Capture length, for inputs without timestamps (debug files,\n");
         fprintf(stderr, "               STLTP captures without timestamps). Formats: 30, 30.5, 1:30, 1:02:03.\n");
-        fprintf(stderr, "               Without it, bitrates are not shown for those inputs.\n");
+        fprintf(stderr, "               Without it, debug files use the span of the DASH segments in the\n");
+        fprintf(stderr, "               capture when that can be worked out; otherwise no bitrates are shown.\n");
         fprintf(stderr, "               Ignored for captures that have their own timestamps.\n\n");
         fprintf(stderr, "Supported file types:\n");
         fprintf(stderr, "  .pcap/.pcapng - Standard PCAP capture files\n");
@@ -1187,12 +1192,23 @@ int main(int argc, char *argv[]) {
             lacks_timestamps = 1;
         }
 #endif
+        // Debug input without -t: take the length from the DASH segments in the capture
+        if (g_user_duration_s <= 0 && g_original_input_type == INPUT_TYPE_DEBUG && virtual_pcap_data) {
+            SegTimeResult span;
+            char which[200];
+            segtime_prescan_ethernet_pcap(virtual_pcap_data, virtual_pcap_size);
+            if (segtime_capture_span(&span, which, sizeof(which)) && span.end_utc > span.start_utc) {
+                g_user_duration_s = span.end_utc - span.start_utc;
+                g_duration_from_segments = 1;
+                DBG_PRINTF("Segment timing from %s: %u segments\n", which, span.segments);
+            }
+        }
         if (g_user_duration_s > 0) {
             if (lacks_timestamps && virtual_pcap_data &&
                 apply_estimated_timestamps(virtual_pcap_data, virtual_pcap_size, g_user_duration_s) == 0) {
                 g_timing_estimated = 1;
-                printf("Capture length from -t: %.1f s (packet times estimated by byte position)\n",
-                       g_user_duration_s);
+                printf("Capture length from %s: %.1f s (packet times estimated by byte position)\n",
+                       g_duration_from_segments ? "DASH segment timing" : "-t", g_user_duration_s);
             } else if (lacks_timestamps) {
                 printf("Warning: -t given but there are too few packets to use it\n");
             } else {
@@ -3396,6 +3412,8 @@ void remove_functionally_duplicate_tables() {
 void process_route_payload(const u_char* payload, int len, const char* destIp, const char* destPort) {
     if (len < 16) return; 
 
+    segtime_feed(destIp, destPort, payload, len);   // DASH segment timing (mpd_timing.c)
+
     uint32_t tsi = get_lct_tsi(payload, len);
     uint32_t toi = get_lct_toi(payload, len);
     
@@ -5199,6 +5217,8 @@ MpdData* parse_mpd(xmlDocPtr doc) {
     if(prop) { strncpy(mpd_data->type, (char*)prop, sizeof(mpd_data->type)-1); xmlFree(prop); }
     prop = xmlGetProp(root, (const xmlChar *)"minBufferTime");
     if(prop) { strncpy(mpd_data->minBufferTime, (char*)prop, sizeof(mpd_data->minBufferTime)-1); xmlFree(prop); }
+    prop = xmlGetProp(root, (const xmlChar *)"availabilityStartTime");
+    if(prop) { strncpy(mpd_data->availabilityStartTime, (char*)prop, sizeof(mpd_data->availabilityStartTime)-1); xmlFree(prop); }
 
 
     xmlNodePtr period_node = root->children;
@@ -5209,6 +5229,8 @@ MpdData* parse_mpd(xmlDocPtr doc) {
         period_node = period_node->next;
     }
     if(!period_node) { free(mpd_data); return NULL; }
+    prop = xmlGetProp(period_node, (const xmlChar *)"start");
+    if(prop) { strncpy(mpd_data->periodStart, (char*)prop, sizeof(mpd_data->periodStart)-1); xmlFree(prop); }
 
 // Iterate through AdaptationSet nodes within the Period
     xmlNodePtr as_node = period_node->children;
@@ -7425,9 +7447,13 @@ void generate_data_usage_chart(FILE *f) {
                    "Hover a sparkline for the 5th/50th/95th percentiles.%s</span><br>\n",
                 rate_full_windows(), rate_window_s(),
                 g_timing_estimated ?
+                    (g_duration_from_segments ?
+                    " This capture has no timestamps, so packet times were estimated by spreading the capture length"
+                    " (the span of its DASH media segments) over the data by byte position: averages use that length"
+                    " directly, but ranges (marked est.) assume an even arrival rate and are approximate." :
                     " This capture has no timestamps, so packet times were estimated by spreading the -t length"
                     " over the data by byte position: averages use the -t length directly, but ranges (marked"
-                    " est.) assume an even arrival rate and are approximate." : "");
+                    " est.) assume an even arrival rate and are approximate.") : "");
     }
     fprintf(f, "Signaling: %.2f%% | Media: %.2f%% | Other: %.2f%%\n", 
             (double)signaling_bytes / g_total_capture_bytes * 100.0,
@@ -9137,6 +9163,10 @@ void generate_html_report(const char* filename) {
                         fprintf(f, "<div class='details-content'><div class='mpd-summary'>");
                         fprintf(f, "<strong>Type:</strong> %s<br>\n", mpd_data->type);
                         fprintf(f, "<strong>Min Buffer Time:</strong> %s<br>\n", mpd_data->minBufferTime);
+                        if (strlen(mpd_data->availabilityStartTime) > 0)
+                            fprintf(f, "<strong>Availability Start Time:</strong> %s<br>\n", mpd_data->availabilityStartTime);
+                        if (strlen(mpd_data->periodStart) > 0)
+                            fprintf(f, "<strong>Period Start:</strong> %s<br>\n", mpd_data->periodStart);
                         fprintf(f, "<strong>Profiles:</strong> %s\n</div>\n", mpd_data->profiles);
                         
                         MpdAdaptationSet* as = mpd_data->head_as;
@@ -9221,6 +9251,27 @@ void generate_html_report(const char* filename) {
                                     fprintf(f, "<li><strong>Media URL:</strong> %s</li>\n", rep->segmentTemplate.media);
                                     fprintf(f, "<li><strong>Timescale:</strong> %s, <strong>Duration:</strong> %s, <strong>Start:</strong> %s</li>\n", rep->segmentTemplate.timescale, rep->segmentTemplate.duration, rep->segmentTemplate.startNumber);
                                     fprintf(f, "</ul>");
+                                }
+                                {
+                                    SegTimeResult st;
+                                    if (segtime_lookup(service->slsDestinationIpAddress, service->slsDestinationUdpPort,
+                                                       rep->id, &st)) {
+                                        char a[64], b[64];
+                                        segtime_format_local(st.start_utc, a, sizeof(a));
+                                        segtime_format_local(st.end_utc, b, sizeof(b));
+                                        fprintf(f, "<li><strong>Segments in Capture:</strong> %llu &ndash; %llu "
+                                                   "(%u segments", (unsigned long long)st.first_number,
+                                                (unsigned long long)st.last_number, st.segments);
+                                        if (st.gaps) fprintf(f, ", %u missing", st.gaps);
+                                        fprintf(f, ", TSI %u)</li>\n", st.tsi);
+                                        fprintf(f, "<li><strong>Media Time in Capture:</strong> %s &ndash; %s (%.1f s)</li>\n",
+                                                a, b, st.end_utc - st.start_utc);
+                                        if (st.tfdt_checked) {
+                                            fprintf(f, "<li><strong>Segment Decode Times:</strong> %u of %u agree with the "
+                                                       "numbering (largest difference %+.0f ms)</li>\n",
+                                                    st.tfdt_agree, st.tfdt_checked, st.tfdt_max_diff_s * 1000.0);
+                                        }
+                                    }
                                 }
                                 if (rep->drmInfo) {
                                     fprintf(f, "<li><strong>DRM Protection:</strong><ul style='margin: 5px 0; padding-left: 20px;'>");
@@ -10352,7 +10403,8 @@ void generate_html_report(const char* filename) {
                 strftime(start_str, sizeof(start_str), "%Y-%m-%d %H:%M:%S %Z", start_tm);
                 fprintf(f, "<tr><td><strong>Capture Start</strong></td><td>%s</td></tr>\n", start_str);
             }
-            const char* dur_note = g_timing_estimated ? " (given with -t)" : "";
+            const char* dur_note = g_duration_from_segments ? " (from DASH segment timing, &plusmn;1 segment)" :
+                                   g_timing_estimated ? " (given with -t)" : "";
             if (duration_seconds >= 3600.0) {
                 int hours = (int)(duration_seconds / 3600);
                 int minutes = (int)((duration_seconds - hours * 3600) / 60);
@@ -10367,6 +10419,22 @@ void generate_html_report(const char* filename) {
             } else {
                 fprintf(f, "<tr><td><strong>Capture Duration</strong></td><td>%.1f seconds%s</td></tr>\n",
                         duration_seconds, dur_note);
+            }
+        }
+
+        // Broadcast (encoder) time of the media in the capture, from MPD + segment numbering / tfdt
+        SegTimeResult span;
+        char which[200];
+        if (segtime_capture_span(&span, which, sizeof(which))) {
+            char a[64], b[64];
+            segtime_format_local(span.start_utc, a, sizeof(a));
+            segtime_format_local(span.end_utc, b, sizeof(b));
+            fprintf(f, "<tr><td><strong>Media Time in Capture</strong></td><td>%s &ndash; %s (%.1f s; from %s, "
+                       "%u segments)</td></tr>\n", a, b, span.end_utc - span.start_utc, which, span.segments);
+            if (have_span && !g_timing_estimated && start_s > 0) {
+                fprintf(f, "<tr><td><strong>First Packet vs. Media Time</strong></td><td>%+.3f s "
+                           "(delivery latency plus any capture clock error)</td></tr>\n",
+                        start_s - span.start_utc);
             }
         }
     }
@@ -10547,6 +10615,7 @@ void generate_html_report(const char* filename) {
  * @brief Frees all globally allocated memory.
  */
 void cleanup() {
+    segtime_free();
     ServiceDescriptors* descriptors = get_service_descriptors();
     int descriptor_count = get_service_descriptor_count();
 
