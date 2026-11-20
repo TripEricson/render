@@ -707,13 +707,10 @@ void process_enhanced_mmt_payload(const u_char* payload, int len, ServiceDestina
         return;
     }
     
-    // Record data usage (use packet ID as TSI equivalent for MMT)
-    const char* description = get_stream_description(dest_info->destinationIpStr, 
-                                                   dest_info->destinationPortStr, 
-                                                   header.packet_id);
-    record_data_usage(dest_info->destinationIpStr, dest_info->destinationPortStr, 
-                     header.packet_id, len, description, NULL, NULL, 0);
-    
+    // Data usage is recorded by the caller (packet_handler) before this is
+    // called, with the packet's timestamp; recording it here as well counted
+    // every MMT packet twice in byte totals and averages.
+
     log_mmt_packet_id(header.packet_id);
     
     #if DEBUG_MMT
