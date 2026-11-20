@@ -18,7 +18,7 @@ HEADERS = structures.h mmt.h input.h plp.h l1_detail_parser.h crypto.h esg.h bps
 TARGET = render
 
 # Default target: build the executable
-all: $(TARGET)
+all: $(TARGET) dbgmerge
 
 # Build the executable from object files
 $(TARGET): $(OBJS)
@@ -28,9 +28,13 @@ $(TARGET): $(OBJS)
 %.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# Standalone tool: merge debug captures from several tuners (no libraries needed)
+dbgmerge: dbgmerge.c
+	$(CC) -O2 -Wall -o $@ $< -lm
+
 # Target to clean up the build directory
 clean:
-	rm -f $(TARGET) $(OBJS)
+	rm -f $(TARGET) $(OBJS) dbgmerge
 
 # Target to rebuild everything from scratch
 rebuild: clean all

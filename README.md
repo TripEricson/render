@@ -89,6 +89,21 @@ Debug files carry no timestamps. RENDER works out their length from the DASH med
 
 RENDER is highly experimental. If any output looks questionable, or you have questions or comments, reach me by e-mail at webmaster@rabbitears.info or on the [RabbitEars Discord](https://discord.gg/tnamT4eccd).
 
+## Merging debug captures: dbgmerge
+
+`dbgmerge` combines debug (`.dbg`) captures of the same broadcast made on several tuners into one capture with the earliest start, the latest end, and reception errors outvoted.
+
+```bash
+./dbgmerge -o merged -s "2026-11-17 14:19:40" -p 0 plp0-files*.dbg -p 1 plp1-files*.dbg
+```
+
+- Files of the same PLP are lined up by content. Each piece of the merged stream is chosen by majority vote over every copy that covers it. A tie goes to the copy with more valid IP headers around it.
+- Timing comes from the millisecond counter in the debug cell headers.
+- The PLPs share no content, so they are lined up by assuming the median tuner of each PLP started at the same moment, which should be good to about a second.
+- Output: `merged-plpN.dbg` for each PLP, readable by RENDER as before, and `merged.pcap` with the IP packets of all PLPs, timestamped. `-s` sets the local time of the median tuner's start. Without it, the PCAP starts at 1970-01-01.
+- `-p N` sets the PLP of the files that follow. Without it, the PLP is read from names like `...ch533000000p1-eas.dbg`.
+- The report lists each file's start and end relative to the others, and how often it was outvoted. Use it to spot captures that fired early or late, or had reception problems.
+
 ## Credits
 
 - **drmpeg**: his L1 detail parsing code from [dtv-utils](https://github.com/drmpeg/dtv-utils) has been adapted for RENDER. Like RENDER, it is licensed under GPLv3.
