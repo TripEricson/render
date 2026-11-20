@@ -604,11 +604,34 @@ static void format_rate_range(const RateRange* r, char* out, size_t n) {
     snprintf(out, n, "%s range %s &ndash; %s", rate_window_label(), lo, hi);
 }
 
+/* "3 minutes, 33.3 seconds" style, used for every duration in the summary */
+static void format_duration(double secs, char* out, size_t n) {
+    if (secs >= 3600.0) {
+        int h = (int)(secs / 3600), m = (int)((secs - h * 3600) / 60);
+        snprintf(out, n, "%d hour%s, %d minute%s, %.1f seconds", h, h == 1 ? "" : "s", m, m == 1 ? "" : "s",
+                 secs - h * 3600 - m * 60);
+    } else if (secs >= 60.0) {
+        int m = (int)(secs / 60);
+        snprintf(out, n, "%d minute%s, %.1f seconds", m, m == 1 ? "" : "s", secs - m * 60);
+    } else {
+        snprintf(out, n, "%.1f seconds", secs);
+    }
+}
+
+/* Row label with an "i" button whose explanation pops up on click (CSS in the report <style>) */
+static void write_label_with_info(FILE* f, const char* label, const char* info) {
+    fprintf(f, "<strong>%s</strong>", label);
+    if (info && *info)
+        fprintf(f, "<span class='info' tabindex='0' role='button' aria-label='About %s' "
+                   "onmousedown=\"if(document.activeElement===this){this.blur();event.preventDefault();}\">i"
+                   "<span class='info-pop'>%s</span></span>", label, info);
+}
+
 /* Inline SVG of the per-window rate across the capture. With more windows than
  * pixels, each column shows the min-max of its windows (light) and their mean. */
 static void write_rate_sparkline(FILE* f, const uint32_t* bins, uint32_t count,
                                  uint32_t full_windows, const char* color, const RateRange* r) {
-    const int W = 120, H = 18;
+    const int W = 600, H = 18;               /* drawn at 600 wide, stretched to the cell's width */
     if (full_windows < 2 || !r->valid || r->max_bps <= 0) return;
     uint32_t cols = full_windows < (uint32_t)W ? full_windows : (uint32_t)W;
     double peak = r->max_bps * rate_window_s() / 8.0;      // bytes per window at the peak
@@ -618,14 +641,15 @@ static void write_rate_sparkline(FILE* f, const uint32_t* bins, uint32_t count,
     format_bps(r->p50_bps, p50, sizeof(p50));
     format_bps(r->p95_bps, p95, sizeof(p95));
 
-    fprintf(f, "<svg width='%d' height='%d' viewBox='0 0 %d %d' style='vertical-align:middle;display:block;margin-top:2px;'>", W, H, W, H);
+    fprintf(f, "<svg width='100%%' height='%d' viewBox='0 0 %d %d' preserveAspectRatio='none' "
+               "style='vertical-align:middle;display:block;margin-top:2px;'>", H, W, H);
     fprintf(f, "<title>Bitrate per %g s window across the capture (%u windows). 5th percentile %s, median %s, 95th percentile %s</title>",
             w, full_windows, p5, p50, p95);
     fprintf(f, "<rect x='0' y='0' width='%d' height='%d' fill='#f4f4f4'/>", W, H);
 
-    char band[8192] = "";
+    char band[40000] = "";
     size_t bl = 0;
-    fprintf(f, "<polyline fill='none' stroke='%s' stroke-width='1' points='", color);
+    fprintf(f, "<polyline fill='none' stroke='%s' stroke-width='1' vector-effect='non-scaling-stroke' points='", color);
     for (uint32_t c = 0; c < cols; c++) {
         uint32_t a = (uint32_t)((uint64_t)c * full_windows / cols);
         uint32_t b = (uint32_t)((uint64_t)(c + 1) * full_windows / cols);
@@ -646,7 +670,7 @@ static void write_rate_sparkline(FILE* f, const uint32_t* bins, uint32_t count,
         }
     }
     fprintf(f, "'/>");
-    if (bl) fprintf(f, "<path d='%s' stroke='%s' stroke-opacity='0.35' stroke-width='1'/>", band, color);
+    if (bl) fprintf(f, "<path d='%s' stroke='%s' stroke-opacity='0.35' stroke-width='1' vector-effect='non-scaling-stroke'/>", band, color);
     fprintf(f, "</svg>");
 }
 
@@ -8526,6 +8550,15 @@ void generate_html_report(const char* filename) {
            ".details-content { padding: 0.5em 1em 1em 1em; }\n"
            "pre { background-color: #e9ecef; padding: 12px; margin: 0; border-radius: 4px; white-space: pre-wrap; word-wrap: break-word; font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace; font-size: 13px; color: #333; max-height: 300px; overflow-y: auto; }\n"
            "details:not([open]) pre { display: none; }\n"
+           ".info { display: inline-block; position: relative; width: 15px; height: 15px; margin-left: 6px; border-radius: 50%%; "
+           "background: #6c757d; color: #fff; font: italic bold 11px/15px Georgia, serif; text-align: center; cursor: pointer; "
+           "vertical-align: 1px; user-select: none; }\n"
+           ".info:hover, .info:focus { background: #007bff; outline: none; }\n"
+           ".info-pop { display: none; position: absolute; left: -6px; top: 22px; z-index: 20; width: 320px; padding: 8px 10px; "
+           "background: #fff; color: #212529; border: 1px solid #adb5bd; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); "
+           "font: normal 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; "
+           "text-align: left; white-space: normal; word-break: normal; cursor: auto; }\n"
+           ".info:focus .info-pop { display: block; }\n"
            "</style>\n</head>\n<body>\n<div class='container'>\n");
     fprintf(f, "<h1>RENDER - RabbitEars NextGen Data Evaluator Report - v%s</h1>\n", RENDER_VERSION);
     
@@ -10404,48 +10437,50 @@ void generate_html_report(const char* filename) {
             struct tm *start_tm = localtime(&start_t);
             if (start_tm && start_t > 0) {
                 strftime(start_str, sizeof(start_str), "%Y-%m-%d %H:%M:%S %Z", start_tm);
-                fprintf(f, "<tr><td><strong>Capture Start</strong></td><td>%s (first packet, by the capture's clock)</td></tr>\n",
-                        start_str);
+                fprintf(f, "<tr><td>");
+                write_label_with_info(f, "Capture Start",
+                    "When the first packet was captured, by the clock of the device or program that made the capture "
+                    "(for a merged capture, the start time given to dbgmerge).");
+                fprintf(f, "</td><td>%s</td></tr>\n", start_str);
             }
-            const char* dur_note = g_duration_from_segments ? " (from DASH segment timing, &plusmn;1 segment)" :
-                                   g_timing_estimated ? " (given with -t)" : " (first to last packet)";
-            if (duration_seconds >= 3600.0) {
-                int hours = (int)(duration_seconds / 3600);
-                int minutes = (int)((duration_seconds - hours * 3600) / 60);
-                double secs = duration_seconds - hours * 3600 - minutes * 60;
-                fprintf(f, "<tr><td><strong>Capture Duration</strong></td><td>%d h %d min %.1f s%s</td></tr>\n",
-                        hours, minutes, secs, dur_note);
-            } else if (duration_seconds >= 60.0) {
-                int minutes = (int)(duration_seconds / 60);
-                double remaining_seconds = duration_seconds - (minutes * 60);
-                fprintf(f, "<tr><td><strong>Capture Duration</strong></td><td>%d minutes, %.1f seconds%s</td></tr>\n",
-                        minutes, remaining_seconds, dur_note);
-            } else {
-                fprintf(f, "<tr><td><strong>Capture Duration</strong></td><td>%.1f seconds%s</td></tr>\n",
-                        duration_seconds, dur_note);
-            }
+            const char* dur_info = g_duration_from_segments ?
+                "This capture has no timestamps, so its length comes from the span of the DASH media segments in it. "
+                "Whole segments are counted, so it can be off by up to a segment." :
+                g_timing_estimated ? "This capture has no timestamps; the length was given with -t." :
+                "From the first packet to the last, by the capture's clock.";
+            char dur[64];
+            format_duration(duration_seconds, dur, sizeof(dur));
+            fprintf(f, "<tr><td>");
+            write_label_with_info(f, "Capture Duration", dur_info);
+            fprintf(f, "</td><td>%s</td></tr>\n", dur);
         }
 
         // Broadcast (encoder) time of the media in the capture, from MPD + segment numbering / tfdt
         SegTimeResult span;
         char which[200];
         if (segtime_capture_span(&span, which, sizeof(which))) {
-            char a[64], b[64];
+            char a[64], b[64], dur[64], info[512];
             segtime_format_local(span.start_utc, a, sizeof(a));
             segtime_format_local(span.end_utc, b, sizeof(b));
-            fprintf(f, "<tr><td><strong>Broadcast Time of the Media</strong></td><td>%s &ndash; %s (%.1f s)<br>"
-                       "<small>By the station's encoder clock, from the %u media segments of %s. Whole segments are "
-                       "counted, so this can start up to a segment before the capture and end up to a segment after "
-                       "it.</small></td></tr>\n",
-                    a, b, span.end_utc - span.start_utc, span.segments, which);
+            format_duration(span.end_utc - span.start_utc, dur, sizeof(dur));
+            snprintf(info, sizeof(info),
+                     "When the media in the capture was made, by the station's encoder clock, from the %u media "
+                     "segments of %s. Whole segments are counted, so this can start up to a segment before the "
+                     "capture and end up to a segment after it. It is only as right as the station's clock.",
+                     span.segments, which);
+            fprintf(f, "<tr><td>");
+            write_label_with_info(f, "Broadcast Time of the Media", info);
+            fprintf(f, "</td><td>%s &ndash; %s (%s)</td></tr>\n", a, b, dur);
             if (have_span && !g_timing_estimated && start_s > 0) {
                 double d = start_s - span.start_utc;
-                fprintf(f, "<tr><td><strong>Capture vs. Broadcast Time</strong></td><td>%+.1f s<br>"
-                           "<small>The first packet was captured %.1f s %s the media it carries begins. A few seconds "
-                           "later is normal: the station encodes and sends each segment after its media time. A "
-                           "large or negative value means the capture's clock and the station's encoder clock "
-                           "disagree.</small></td></tr>\n",
-                        d, fabs(d), d >= 0 ? "after" : "before");
+                snprintf(info, sizeof(info),
+                         "The first packet was captured %.1f seconds %s the media it carries begins. A few seconds "
+                         "later is normal: the station encodes and sends each segment after its media time. A large "
+                         "or negative value means the capture's clock and the station's encoder clock disagree.",
+                         fabs(d), d >= 0 ? "after" : "before");
+                fprintf(f, "<tr><td>");
+                write_label_with_info(f, "Capture vs. Broadcast Time", info);
+                fprintf(f, "</td><td>%+.1f seconds</td></tr>\n", d);
             }
         }
     }
