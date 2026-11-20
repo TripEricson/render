@@ -101,7 +101,7 @@ This writes `merged/rf24-3102_T2-20261117-141938-p0-eas.dbg`, `...-p1-eas.dbg` a
 
 The start time is checked against the station's own clock, from the DASH manifest and segment numbering in the merged packets. If the first video packet arrives between 0 and 15 s after the start of the media it carries, the time is **OK**. Otherwise it is **SUSPECT**. If there is no manifest, or the station's clock is more than a day from `-s`, it is **UNVERIFIED**. Each run appends the status, the reasons and the times it compared to `dbgmerge-times.log` in the output directory (or `-L file`). That log also notes tuners that started more than 3 s from the median, files that didn't line up, and tuners with poor reception.
 
-Poor reception: a quick sample vote measures how often each tuner disagrees with the others. Where a tuner losing more than 1% of sampled votes (`-q`) is the only copy, its data is not trusted. It is trimmed at the start and end, and blanked in between.
+Poor reception: a quick sample vote measures how often each tuner disagrees with the others. A tuner losing more than 1% of sampled votes (`-q`) is left out of the merge and listed in the report and the log, as long as at least one well-received file of that PLP remains. With `-k` such tuners still vote, but where one is the only copy its data is not trusted: it is trimmed at the start and end, and blanked in between.
 
 - Files of the same PLP are lined up by content. Each piece of the merged stream is chosen by majority vote over every copy that covers it. A tie goes to the copy with more valid IP headers around it.
 - Timing comes from the millisecond counter in the debug cell headers.
