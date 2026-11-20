@@ -94,8 +94,14 @@ RENDER is highly experimental. If any output looks questionable, or you have que
 `dbgmerge` combines debug (`.dbg`) captures of the same broadcast made on several tuners into one capture with the earliest start, the latest end, and reception errors outvoted.
 
 ```bash
-./dbgmerge -o merged -s "2026-11-17 14:19:40" -p 0 plp0-files*.dbg -p 1 plp1-files*.dbg
+./dbgmerge -n rf24-3102_T2 -d merged -s "2026-11-17 14:19:40" finished/rf24/3102_T2/*.dbg
 ```
+
+This writes `merged/rf24-3102_T2-20261117-141938-p0-eas.dbg`, `...-p1-eas.dbg` and `...-p0p1-eas.pcap`. The name uses the merged capture's start: `-s` is taken as the median tuner's start, adjusted to the earliest tuner. The tag (`eas`) comes from the input names, or from `-T`. Without `-n`, `-o prefix` gives `prefix-plpN.dbg` and `prefix.pcap`.
+
+The start time is checked against the station's own clock, from the DASH manifest and segment numbering in the merged packets. If the first video packet arrives between 0 and 15 s after the start of the media it carries, the time is **OK**. Otherwise it is **SUSPECT**. If there is no manifest, or the station's clock is more than a day from `-s`, it is **UNVERIFIED**. Each run appends the status, the reasons and the times it compared to `dbgmerge-times.log` in the output directory (or `-L file`). That log also notes tuners that started more than 3 s from the median, files that didn't line up, and tuners with poor reception.
+
+Poor reception: a quick sample vote measures how often each tuner disagrees with the others. Where a tuner losing more than 1% of sampled votes (`-q`) is the only copy, its data is not trusted. It is trimmed at the start and end, and blanked in between.
 
 - Files of the same PLP are lined up by content. Each piece of the merged stream is chosen by majority vote over every copy that covers it. A tie goes to the copy with more valid IP headers around it.
 - Timing comes from the millisecond counter in the debug cell headers.

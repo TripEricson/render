@@ -28,9 +28,9 @@ $(TARGET): $(OBJS)
 %.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# Standalone tool: merge debug captures from several tuners (no libraries needed)
-dbgmerge: dbgmerge.c
-	$(CC) -O2 -Wall -o $@ $< -lm
+# Standalone tool: merge debug captures from several tuners (needs libxml2 and zlib, like render)
+dbgmerge: dbgmerge.c mpd_timing.c mpd_timing.h
+	$(CC) -O2 -Wall $(shell pkg-config --cflags libxml-2.0) -o $@ dbgmerge.c mpd_timing.c $(shell pkg-config --libs libxml-2.0) -lz -lm
 
 # Target to clean up the build directory
 clean:
