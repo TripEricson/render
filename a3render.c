@@ -10404,10 +10404,11 @@ void generate_html_report(const char* filename) {
             struct tm *start_tm = localtime(&start_t);
             if (start_tm && start_t > 0) {
                 strftime(start_str, sizeof(start_str), "%Y-%m-%d %H:%M:%S %Z", start_tm);
-                fprintf(f, "<tr><td><strong>Capture Start</strong></td><td>%s</td></tr>\n", start_str);
+                fprintf(f, "<tr><td><strong>Capture Start</strong></td><td>%s (first packet, by the capture's clock)</td></tr>\n",
+                        start_str);
             }
             const char* dur_note = g_duration_from_segments ? " (from DASH segment timing, &plusmn;1 segment)" :
-                                   g_timing_estimated ? " (given with -t)" : "";
+                                   g_timing_estimated ? " (given with -t)" : " (first to last packet)";
             if (duration_seconds >= 3600.0) {
                 int hours = (int)(duration_seconds / 3600);
                 int minutes = (int)((duration_seconds - hours * 3600) / 60);
@@ -10432,12 +10433,19 @@ void generate_html_report(const char* filename) {
             char a[64], b[64];
             segtime_format_local(span.start_utc, a, sizeof(a));
             segtime_format_local(span.end_utc, b, sizeof(b));
-            fprintf(f, "<tr><td><strong>Media Time in Capture</strong></td><td>%s &ndash; %s (%.1f s; from %s, "
-                       "%u segments)</td></tr>\n", a, b, span.end_utc - span.start_utc, which, span.segments);
+            fprintf(f, "<tr><td><strong>Broadcast Time of the Media</strong></td><td>%s &ndash; %s (%.1f s)<br>"
+                       "<small>By the station's encoder clock, from the %u media segments of %s. Whole segments are "
+                       "counted, so this can start up to a segment before the capture and end up to a segment after "
+                       "it.</small></td></tr>\n",
+                    a, b, span.end_utc - span.start_utc, span.segments, which);
             if (have_span && !g_timing_estimated && start_s > 0) {
-                fprintf(f, "<tr><td><strong>First Packet vs. Media Time</strong></td><td>%+.3f s "
-                           "(delivery latency plus any capture clock error)</td></tr>\n",
-                        start_s - span.start_utc);
+                double d = start_s - span.start_utc;
+                fprintf(f, "<tr><td><strong>Capture vs. Broadcast Time</strong></td><td>%+.1f s<br>"
+                           "<small>The first packet was captured %.1f s %s the media it carries begins. A few seconds "
+                           "later is normal: the station encodes and sends each segment after its media time. A "
+                           "large or negative value means the capture's clock and the station's encoder clock "
+                           "disagree.</small></td></tr>\n",
+                        d, fabs(d), d >= 0 ? "after" : "before");
             }
         }
     }
