@@ -102,7 +102,9 @@ RENDER is highly experimental. If any output looks questionable, or you have que
 - The PLPs share no content, so they are lined up by assuming the median tuner of each PLP started at the same moment, which should be good to about a second.
 - Output: `merged-plpN.dbg` for each PLP, readable by RENDER as before, and `merged.pcap` with the IP packets of all PLPs, timestamped. `-s` sets the local time of the median tuner's start. Without it, the PCAP starts at 1970-01-01.
 - `-p N` sets the PLP of the files that follow. Without it, the PLP is read from names like `...ch533000000p1-eas.dbg`.
-- The report lists each file's start and end relative to the others, and how often it was outvoted. Use it to spot captures that fired early or late, or had reception problems.
+- Files with dropouts, where the tuner lost data mid-capture, are handled: alignment is checked every 64 KB, dropouts are found and reported, and the rest of the file is still used. A file may also run past the others; that extra stretch is added to the merge.
+- The report lists each file's start and end relative to the others, how much data it holds, any gaps, and how often it was outvoted. Use it to spot captures that fired early or late, or had reception problems.
+- A dropout in a stretch that only one file covers can't be detected, since there's nothing to compare against. Data after it is then placed early by the length of the dropout.
 
 ## Credits
 
