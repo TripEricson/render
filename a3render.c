@@ -3078,16 +3078,19 @@ int normalize_xml_content(const char* xml_content, char* normalized_buffer, size
     
     // For metadataEnvelope: normalize version numbers to a placeholder
     if (strstr(normalized_buffer, "<metadataEnvelope")) {
-        char* version_start = strstr(normalized_buffer, "version=\"");
-        while (version_start) {
+        // Replace each version="..." value with a fixed placeholder. Stops at an
+        // unterminated value (corrupted data) instead of rescanning from the start,
+        // and never grows the string past the buffer.
+        char* version_start = normalized_buffer;
+        while ((version_start = strstr(version_start, "version=\"")) != NULL) {
             version_start += 9; // Skip 'version="'
             char* version_end = strchr(version_start, '"');
-            if (version_end) {
-                // Replace version number with placeholder
-                memmove(version_start + 9, version_end, strlen(version_end) + 1);
-                memcpy(version_start, "XXXXXXXXX", 9);
-            }
-            version_start = strstr(version_end ? version_end : normalized_buffer, "version=\"");
+            if (!version_end) break;
+            size_t tail = strlen(version_end) + 1;   // closing quote through the NUL
+            if ((size_t)(version_start - normalized_buffer) + 9 + tail > buffer_size) break;
+            memmove(version_start + 9, version_end, tail);
+            memcpy(version_start, "XXXXXXXXX", 9);
+            version_start += 9;                      // now at the closing quote
         }
     }
     
