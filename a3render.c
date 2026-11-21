@@ -727,7 +727,7 @@ const char* infer_content_type_from_context(const char* dest_ip, const char* des
 void reclassify_data_usage_after_slt();
 void consolidate_data_usage_entries();
 int has_lmt_data(void);
-static void debug_lmt_cb(const uint8_t* sig, int len);
+static void store_alp_lmt(const uint8_t* sig, int len);
 static int is_junk_entry(DataUsageEntry* entry);
 int get_plps_for_service_enhanced(const char* dest_ip, const char* dest_port, char* plp_list, size_t plp_list_size);
 
@@ -1053,7 +1053,7 @@ int main(int argc, char *argv[]) {
         printf("Detected debug file format: %s\n", input_path);
         
         // Convert debug file to virtual PCAP (LMTs found in it go to the LMT section)
-        g_debug_signaling_cb = debug_lmt_cb;
+        g_debug_signaling_cb = store_alp_lmt;
         if (create_virtual_pcap_from_debug(input_path, &virtual_pcap_data, &virtual_pcap_size) != 0) {
             fprintf(stderr, "Error processing debug file\n");
             return 1;
@@ -2008,7 +2008,7 @@ LmtData* parse_lmt(const u_char* data, int len) {
 }
 
 /* LMT found in a debug file (ALP signaling packet), stored like the ALP-capture path */
-static void debug_lmt_cb(const uint8_t* sig, int len) {
+static void store_alp_lmt(const uint8_t* sig, int len) {
     LmtData* lmt_data = parse_lmt(sig, len);
     if (!lmt_data) return;
     int ok = lmt_data->num_services > 0 && lmt_data->num_services <= 64;
@@ -2238,6 +2238,17 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     const u_char* ip_packet_start = packet;  
     
     // Handle different link layer types
+    if (g_link_type == DLT_EN10MB && pkthdr->caplen >= 14 + 7 &&
+        packet[12] == 0x88 && packet[13] == 0xB5) {
+        // ALP signaling packet (e.g. the LMT) carried as is in an IEEE local
+        // experimental EtherType frame, as dbgmerge writes them
+        const u_char* alp = packet + 14;
+        int L = ((alp[0] & 7) << 8) | alp[1];
+        if ((alp[0] >> 5) == 4 && (alp[0] & 0x18) == 0 && alp[2] == 0x01 &&
+            14 + 7 + L <= (int)pkthdr->caplen)
+            store_alp_lmt(alp + 2, L + 5);
+        return;
+    }
     if (g_link_type == DLT_EN10MB) {
         offset = sizeof(struct ether_header);
         ip_packet_start = packet + offset;
