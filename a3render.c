@@ -727,6 +727,7 @@ const char* infer_content_type_from_context(const char* dest_ip, const char* des
 void reclassify_data_usage_after_slt();
 void consolidate_data_usage_entries();
 int has_lmt_data(void);
+static void debug_lmt_cb(const uint8_t* sig, int len);
 static int is_junk_entry(DataUsageEntry* entry);
 int get_plps_for_service_enhanced(const char* dest_ip, const char* dest_port, char* plp_list, size_t plp_list_size);
 
@@ -1051,7 +1052,8 @@ int main(int argc, char *argv[]) {
     if (input_type == INPUT_TYPE_DEBUG) {
         printf("Detected debug file format: %s\n", input_path);
         
-        // Convert debug file to virtual PCAP
+        // Convert debug file to virtual PCAP (LMTs found in it go to the LMT section)
+        g_debug_signaling_cb = debug_lmt_cb;
         if (create_virtual_pcap_from_debug(input_path, &virtual_pcap_data, &virtual_pcap_size) != 0) {
             fprintf(stderr, "Error processing debug file\n");
             return 1;
@@ -1193,8 +1195,8 @@ int main(int argc, char *argv[]) {
             return 1;
     }
 
-    // Initialize the tables array
-    for (int i = 0; i < MAX_TABLES; i++) {
+    // Initialize the tables array (keeping any LMTs already stored from a debug file's ALP stream)
+    for (int i = g_lls_table_count; i < MAX_TABLES; i++) {
         g_lls_tables[i].content_id = NULL;
         g_lls_tables[i].parsed_data = NULL;
         g_lls_tables[i].type = TABLE_TYPE_UNKNOWN;
@@ -1209,7 +1211,9 @@ int main(int argc, char *argv[]) {
 
     // -t: only for inputs whose virtual pcap has placeholder timestamps
     {
-        int lacks_timestamps = (g_original_input_type == INPUT_TYPE_DEBUG);
+        int lacks_timestamps = (g_original_input_type == INPUT_TYPE_DEBUG && !g_debug_l1_timed);
+        if (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed)
+            printf("Packet times from the transmitter's L1 time (%zu frame records)\n", g_debug_l1_records);
 #ifdef STLTP_HAS_ROBUST_READER
         if (g_original_input_type == INPUT_TYPE_STLTP &&
             !(g_stltp_stats && g_stltp_stats->capture_timing_valid)) {
@@ -1217,7 +1221,7 @@ int main(int argc, char *argv[]) {
         }
 #endif
         // Debug input without -t: take the length from the DASH segments in the capture
-        if (g_user_duration_s <= 0 && g_original_input_type == INPUT_TYPE_DEBUG && virtual_pcap_data) {
+        if (g_user_duration_s <= 0 && lacks_timestamps && g_original_input_type == INPUT_TYPE_DEBUG && virtual_pcap_data) {
             SegTimeResult span;
             char which[200];
             segtime_prescan_ethernet_pcap(virtual_pcap_data, virtual_pcap_size);
@@ -1680,7 +1684,7 @@ void update_packet_timing(const struct pcap_pkthdr *pkthdr) {
 #endif
     // Debug files have only placeholder timestamps; usable only with -t
     if (g_input_type == INPUT_TYPE_PCAP || g_input_type == INPUT_TYPE_ALP_PCAP ||
-        (g_input_type == INPUT_TYPE_DEBUG && g_timing_estimated)) {
+        (g_input_type == INPUT_TYPE_DEBUG && (g_timing_estimated || g_debug_l1_timed))) {
         if (g_packet_count == 1) {
             // First packet
             g_first_packet_time = pkthdr->ts;
@@ -2002,6 +2006,23 @@ LmtData* parse_lmt(const u_char* data, int len) {
     
     return lmt;
 }
+
+/* LMT found in a debug file (ALP signaling packet), stored like the ALP-capture path */
+static void debug_lmt_cb(const uint8_t* sig, int len) {
+    LmtData* lmt_data = parse_lmt(sig, len);
+    if (!lmt_data) return;
+    int ok = lmt_data->num_services > 0 && lmt_data->num_services <= 64;
+    for (LmtService* sv = lmt_data->services; ok && sv; sv = sv->next) if (sv->plp_id > 63) ok = 0;
+    if (!ok) {                               /* not really an LMT */
+        free_parsed_data(&(LlsTable){ .type = TABLE_TYPE_LMT, .parsed_data = lmt_data });
+        return;
+    }
+    char lmt_content_id[256];
+    snprintf(lmt_content_id, sizeof(lmt_content_id),
+             "LMT_Version_%d_Services_%d", lmt_data->lmt_version, lmt_data->num_services);
+    store_unique_table(lmt_content_id, strlen(lmt_content_id), TABLE_TYPE_LMT, lmt_data, "", "", 0, -1);
+}
+
 
 void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char *packet) {
     static int alp_packet_count = 0;
@@ -7212,7 +7233,7 @@ void generate_data_usage_chart(FILE *f) {
                 }
             }
         } else if ((g_input_type == INPUT_TYPE_PCAP ||
-                    (g_input_type == INPUT_TYPE_DEBUG && g_timing_estimated)) &&
+                    (g_input_type == INPUT_TYPE_DEBUG && (g_timing_estimated || g_debug_l1_timed))) &&
                    g_pcap_timing_valid && g_packet_count > 1) {
             // Regular PCAP (and debug files given -t) use global timing
             double duration_seconds = (double)(g_last_packet_time.tv_sec - g_first_packet_time.tv_sec) + 
@@ -10409,6 +10430,11 @@ void generate_html_report(const char* filename) {
         if (g_timing_estimated) {
             duration_seconds = g_user_duration_s;      // start time unknown: start_s stays 0
             have_span = 1;
+        } else if (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed && g_pcap_timing_valid && g_packet_count > 1) {
+            start_s = g_first_packet_time.tv_sec + g_first_packet_time.tv_usec / 1e6;
+            duration_seconds = (double)(g_last_packet_time.tv_sec - g_first_packet_time.tv_sec) +
+                               (double)(g_last_packet_time.tv_usec - g_first_packet_time.tv_usec) / 1000000.0;
+            have_span = 1;
         } else if (g_original_input_type == INPUT_TYPE_DEBUG) {
             fprintf(f, "<tr><td><strong>Capture Duration</strong></td><td>Unknown</td></tr>\n");
         } else
@@ -10439,14 +10465,19 @@ void generate_html_report(const char* filename) {
                 strftime(start_str, sizeof(start_str), "%Y-%m-%d %H:%M:%S %Z", start_tm);
                 fprintf(f, "<tr><td>");
                 write_label_with_info(f, "Capture Start",
+                    (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed) ?
+                    "When the first packet was sent, by the transmitter's L1 time (GPS-locked), which the HDHomeRun "
+                    "records for every frame in a debug capture." :
                     "When the first packet was captured, by the clock of the device or program that made the capture "
-                    "(for a merged capture, the start time given to dbgmerge).");
+                    "(for a merged capture from dbgmerge, the transmitter's L1 time).");
                 fprintf(f, "</td><td>%s</td></tr>\n", start_str);
             }
             const char* dur_info = g_duration_from_segments ?
                 "This capture has no timestamps, so its length comes from the span of the DASH media segments in it. "
                 "Whole segments are counted, so it can be off by up to a segment." :
                 g_timing_estimated ? "This capture has no timestamps; the length was given with -t." :
+                (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed) ?
+                "From the first packet to the last, by the transmitter's L1 time." :
                 "From the first packet to the last, by the capture's clock.";
             char dur[64];
             format_duration(duration_seconds, dur, sizeof(dur));

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <ctype.h>
 #include <arpa/inet.h>
 #include <time.h>
@@ -3993,6 +3994,35 @@ uint8_t* remove_variable_artifacts(const uint8_t *data, size_t data_len, size_t 
     return cleaned_data;
 }
 
+/* HDHomeRun debug streams carry vendor records shaped like ALP packets with a
+ * header extension between the PLP data. "08 00 05 f0 07" + 8 bytes is the
+ * transmitter's L1 time of each frame: 2 flag bits, 32-bit TAI seconds, then
+ * 10-bit ms, us and ns. (In two-PLP captures "08 00 05 f1 00 PP" tags the next
+ * ALP packet with its PLP.) */
+int g_debug_l1_timed = 0;            /* the debug file's packets carry L1 times */
+double g_debug_l1_first = 0, g_debug_l1_last = 0;
+size_t g_debug_l1_records = 0;
+void (*g_debug_signaling_cb)(const uint8_t* sig, int len) = NULL;
+
+static int debug_l1_record(const uint8_t* b, size_t avail, double* utc) {
+    if (avail < 13 || b[0] != 0x08 || b[1] || b[2] != 0x05 || b[3] != 0xF0 || b[4] != 0x07) return 0;
+    uint64_t v = 0;
+    for (int k = 5; k < 13; k++) v = (v << 8) | b[k];
+    if ((v >> 62) != 3) return 0;
+    uint32_t sec = (uint32_t)(v >> 30);
+    unsigned ms = (v >> 20) & 0x3FF, us = (v >> 10) & 0x3FF, ns = v & 0x3FF;
+    if (ms > 999 || us > 999 || ns > 999) return 0;
+    double t = sec - 37.0 + ms / 1e3 + us / 1e6 + ns / 1e9;     /* TAI -> UTC */
+    if (t < 1.4e9 || t > 2.6e9) return 0;
+    *utc = t;
+    return 1;
+}
+
+static int cmp_dbl(const void* a, const void* b) {
+    double x = *(const double*)a, y = *(const double*)b;
+    return (x > y) - (x < y);
+}
+
 int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_data, size_t *pcap_size) {
     FILE *input_file = fopen(debug_filename, "rb");
     if (!input_file) {
@@ -4031,6 +4061,62 @@ int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_da
     }
     
     DBG_PRINTF("Cleaned data size: %zu bytes\n", cleaned_len);
+
+    /* L1 time records and ALP signaling (LMT) packets */
+    size_t nl1 = 0, capl1 = 1024;
+    size_t* l1pos = malloc(capl1 * sizeof(size_t));
+    double* l1utc = malloc(capl1 * sizeof(double));
+    int lmt_found = 0;
+    for (size_t pos = 0; l1pos && l1utc && pos + 13 <= cleaned_len; pos++) {
+        const uint8_t* b = cleaned_data + pos;
+        double utc;
+        if (b[0] == 0x08 && debug_l1_record(b, cleaned_len - pos, &utc)) {
+            if (nl1 == capl1) {
+                capl1 *= 2;
+                size_t* np = realloc(l1pos, capl1 * sizeof(size_t));
+                double* nu = realloc(l1utc, capl1 * sizeof(double));
+                if (!np || !nu) { free(np ? np : l1pos); free(nu ? nu : l1utc); l1pos = NULL; l1utc = NULL; break; }
+                l1pos = np; l1utc = nu;
+            }
+            l1pos[nl1] = pos; l1utc[nl1] = utc; nl1++;
+            pos += 12;
+            continue;
+        }
+        /* ALP signaling packet (type 4, single, base header) carrying an LMT:
+         * signaling_type 0x01, signaling_type_extension 0xFFFF */
+        if ((b[0] & 0xF8) == 0x80 && b[2] == 0x01 && b[3] == 0xFF && b[4] == 0xFF && g_debug_signaling_cb) {
+            int L = ((b[0] & 7) << 8) | b[1];
+            if (L >= 4 && L <= 1500 && pos + 2 + 5 + (size_t)L <= cleaned_len) {
+                g_debug_signaling_cb(b + 2, L + 5);
+                lmt_found++;
+            }
+        }
+    }
+    /* keep the L1 records that agree with their neighbours */
+    if (l1pos && l1utc && nl1 >= 3) {
+        size_t m = 0;
+        for (size_t i = 0; i < nl1; i++) {
+            double w[7]; int k = 0;
+            for (size_t j = (i >= 3 ? i - 3 : 0); j < nl1 && j <= i + 3; j++) w[k++] = l1utc[j] - l1utc[i];
+            qsort(w, k, sizeof(double), cmp_dbl);
+            if (fabs(w[k / 2]) > 2.0) continue;                      /* far from its neighbours */
+            if (m && (l1utc[i] < l1utc[m - 1] || l1pos[i] <= l1pos[m - 1])) continue;
+            l1pos[m] = l1pos[i]; l1utc[m] = l1utc[i]; m++;
+        }
+        nl1 = m;
+    }
+    double l1rate = 0;                       /* bytes per second, for the ends */
+    if (l1pos && l1utc && nl1 >= 2 && l1utc[nl1 - 1] > l1utc[0])
+        l1rate = (double)(l1pos[nl1 - 1] - l1pos[0]) / (l1utc[nl1 - 1] - l1utc[0]);
+    g_debug_l1_timed = (l1rate > 0);
+    g_debug_l1_records = nl1;
+    if (g_debug_l1_timed) {
+        g_debug_l1_first = l1utc[0] - (double)l1pos[0] / l1rate;
+        g_debug_l1_last = l1utc[nl1 - 1] + (double)(cleaned_len - l1pos[nl1 - 1]) / l1rate;
+        DBG_PRINTF("L1 time: %zu frame records\n", nl1);
+    }
+    if (lmt_found) DBG_PRINTF("ALP signaling (LMT) packets: %d\n", lmt_found);
+
     DBG_PRINTF("Scanning for IPv4 multicast UDP packets...\n");
     
     // Allocate array for packet offsets - use a reasonable upper bound
@@ -4160,6 +4246,21 @@ int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_da
                 .incl_len = full_packet_len,
                 .orig_len = full_packet_len
             };
+            if (g_debug_l1_timed) {
+                /* transmitter time, interpolated between the frames' L1 times */
+                double t;
+                size_t lo = 0, hi = nl1;
+                while (hi - lo > 1) { size_t mid = (lo + hi) / 2; if (l1pos[mid] <= current_start) lo = mid; else hi = mid; }
+                if (current_start >= l1pos[0] && lo + 1 < nl1)
+                    t = l1utc[lo] + (l1utc[lo + 1] - l1utc[lo]) *
+                        (double)(current_start - l1pos[lo]) / (double)(l1pos[lo + 1] - l1pos[lo]);
+                else {
+                    size_t e = current_start < l1pos[0] ? 0 : nl1 - 1;
+                    t = l1utc[e] + ((double)current_start - (double)l1pos[e]) / l1rate;
+                }
+                rec_hdr.ts_sec = (uint32_t)t;
+                rec_hdr.ts_usec = (uint32_t)((t - floor(t)) * 1e6);
+            }
             
             memcpy(*pcap_data + pcap_pos, &rec_hdr, 16);
             pcap_pos += 16;
@@ -4172,6 +4273,8 @@ int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_da
         }
     }
     
+    free(l1pos);
+    free(l1utc);
     *pcap_size = pcap_pos;
     
     free(cleaned_data);

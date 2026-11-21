@@ -156,6 +156,14 @@ const char* get_input_type_string(int input_type);
 uint8_t* remove_variable_artifacts(const uint8_t *data, size_t data_len, size_t *cleaned_len);
 void multicast_ip_to_mac(uint32_t ip, uint8_t *mac);
 int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_data, size_t *pcap_size);
+/* Set by create_virtual_pcap_from_debug(): packets were timestamped from the
+ * transmitter's L1 time recorded in the debug file */
+extern int g_debug_l1_timed;
+extern double g_debug_l1_first, g_debug_l1_last;
+extern size_t g_debug_l1_records;
+/* Called for each ALP signaling packet carrying an LMT found in a debug file,
+ * with the data from the 5-byte signaling information header on */
+extern void (*g_debug_signaling_cb)(const uint8_t* sig, int len);
 int parse_alp_packet(const u_char* alp_data, int alp_len, const u_char** ip_payload, int* ip_len, 
                      const u_char** signaling_payload, int* signaling_len);
 
