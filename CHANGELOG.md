@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
+
+### Debug files
+- Packet times come from the transmitter's L1 time when the HDHomeRun debug
+  capture carries it (one record per frame), so Capture Start, Capture
+  Duration and the bitrates reflect real broadcast time instead of estimates.
+- The LMT is read from the ALP signaling in debug files and shown in the LMT
+  section, which also fills in the PLP column of the Service Summary.
+- Debug files no longer need -t: without L1 time, the capture length is taken
+  from the span of the DASH segments when it can be worked out. -t still
+  overrides it.
+
+### Timing
 - MPD listing: each Representation now shows the segment numbers seen in the
   capture and the wall-clock media time they cover, from the MPD
   availabilityStartTime, Period start and segment numbering / tfdt decode
@@ -8,8 +20,34 @@
 - Capture summary: new "Media Time in Capture" row; for captures with real
   timestamps, "First Packet vs. Media Time" shows delivery latency plus any
   capture clock error.
-- Debug files no longer need -t: the capture length is taken from the span of
-  the DASH segments when it can be worked out. -t still overrides it.
+
+### PCAP input
+- ALP signaling packets (such as the LMT) carried in Ethernet frames with the
+  IEEE local experimental EtherType 0x88B5 are read into the LMT section
+  instead of being misread as IPv4.
+
+### Report
+- The bitrate sparklines in Usage Analysis span the full width of the table.
+- The explanations in Input Info moved into "i" pop-ups next to each label.
+- Durations are shown in one consistent format.
+- Clearer wording for capture time vs. broadcast (media) time in the summary.
+
+### Fixes
+- RENDER could hang at 100% CPU on a corrupted metadataEnvelope (infinite loop
+  in XML normalization).
+- MMT streams were counted twice in the data usage figures, which could put
+  the average bitrate above the maximum.
+- The L1B PAPR reduction field was too short for "Tone reservation only" and
+  showed "Tone reservatio".
+- Copies into fixed-size text fields always end the string.
+
+### Performance
+- The duplicate-table check normalizes each document once instead of once per
+  pair compared, which was most of the run time on long captures.
+- Per-packet work no longer scans every stored table or every data stream.
+- Built with the compiler's optimizer (-O2); the build has no warnings.
+- Reports are byte-identical to before, apart from the run time stamps; the
+  work on a test capture dropped by more than half.
 
 ## 0.4.1
 - Replaced the L1 detail parser with the updated drop-in version developed
