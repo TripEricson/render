@@ -67,7 +67,7 @@ typedef struct DataUsageEntry {
     uint64_t total_bytes;
     uint32_t packet_count;
     char description[128];
-    char stream_type[16];
+    char stream_type[24];          /* longest: "RTP/MPEG-TS Null" (16) */
     int is_lls;
     int is_signaling;
     // Per-stream timing for bitrate calculation (ALP-PCAP only)

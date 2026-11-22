@@ -45,6 +45,9 @@
 - The L1B PAPR reduction field was too short for "Tone reservation only" and
   showed "Tone reservatio".
 - Copies into fixed-size text fields always end the string.
+- Captures with an RTP/MPEG-TS stream carrying null packets wrote one byte
+  past the stream type field ("RTP/MPEG-TS Null" is 16 characters); with
+  the optimized build this stopped RENDER with "buffer overflow detected".
 
 ### Performance
 - The duplicate-table check normalizes each document once instead of once per
