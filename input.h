@@ -161,6 +161,17 @@ int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_da
 extern int g_debug_l1_timed;
 extern double g_debug_l1_first, g_debug_l1_last;
 extern size_t g_debug_l1_records;
+/* The transmitter's L1 time of each frame seen in the capture, whatever the
+ * input: HDHomeRun debug records, the same records in a pcap (EtherType 0x88B5),
+ * or the L1-Detail of STLTP preambles. tai is the L1 time as sent (seconds, TAI);
+ * cap is the capture's own clock for the same frame (Unix seconds), NAN where the
+ * capture has no clock of its own (debug files). */
+typedef struct { double cap, tai; } l1_time_rec_t;
+extern l1_time_rec_t* g_l1_times;
+extern size_t g_l1_ntimes;
+void l1_time_add(double cap, double tai);
+/* Decodes an "08 00 05 f0 07" + 8 byte L1 time record; 1 and *tai if valid */
+int l1_time_record(const uint8_t* b, size_t avail, double* tai);
 /* Called for each ALP signaling packet carrying an LMT found in a debug file,
  * with the data from the 5-byte signaling information header on */
 extern void (*g_debug_signaling_cb)(const uint8_t* sig, int len);

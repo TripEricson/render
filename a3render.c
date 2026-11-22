@@ -2157,6 +2157,17 @@ static void store_alp_lmt(const uint8_t* sig, int len) {
 
 void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char *packet) {
     static int alp_packet_count = 0;
+
+    /* The transmitter's L1 time of a frame, stamped with the packet clock, in an
+     * EtherType 0x88B5 frame (a pcap made from debug captures). It isn't a
+     * broadcast packet, so it doesn't count as one or move the capture's span. */
+    double l1_tai;
+    if (g_link_type == DLT_EN10MB && pkthdr->caplen >= 14 + 13 && packet[12] == 0x88 && packet[13] == 0xB5 &&
+        l1_time_record(packet + 14, pkthdr->caplen - 14, &l1_tai)) {
+        l1_time_add(pkthdr->ts.tv_sec + pkthdr->ts.tv_usec / 1e6, l1_tai);
+        return;
+    }
+
     alp_packet_count++;
     
     g_packet_count++;
@@ -8816,6 +8827,101 @@ int has_lmt_data(void) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ clocks
+ * Up to three clocks tell when a capture was made: the transmitter's L1 time
+ * (GPS-locked, sent in every frame), the capture's own clock (its packet
+ * timestamps), and the station's encoder clock (the media timestamps). L1 time
+ * is the reference wherever it is present and passes the checks below. Where the
+ * capture has a clock of its own, the whole capture is moved by one amount, the
+ * median difference over all frames, so the spacing of the packets stays as
+ * captured and a damaged frame can't skew it. */
+typedef struct {
+    size_t n;              /* L1 time records */
+    size_t n_cap;          /* of them with a capture time */
+    double utc_off;        /* TAI - UTC used */
+    double lls_off;        /* the station's SystemTime currentUtcOffset, NAN if none */
+    double first_utc, last_utc;
+    double offset;         /* median (L1 UTC - capture clock), n_cap only */
+    double off_frac;       /* share of frames > 0.1 s from that median */
+    int use;               /* L1 time is the capture's clock */
+    char why[400];         /* why not, when n && !use */
+} L1Clock;
+
+#define TAI_UTC_SINCE_2017 37.0
+
+/* The encoder-clock check allows the capture to come up to 5 s before the media
+ * time (a clock a little off) and 15 s after (encoding and sending delays). */
+static int encoder_agrees(double capture_start, double media_start) {
+    double d = capture_start - media_start;
+    return d >= -5.0 && d <= 15.0;
+}
+
+static void l1clock_analyze(L1Clock* c, int have_start, double cap_start, int have_media, double media_start) {
+    memset(c, 0, sizeof(*c));
+    c->lls_off = NAN;
+    for (int i = 0; i < g_lls_table_count; i++)
+        if (g_lls_tables[i].type == TABLE_TYPE_SYSTEM_TIME && g_lls_tables[i].parsed_data) {
+            const char* v = ((SystemTimeData*)g_lls_tables[i].parsed_data)->currentUtcOffset;
+            char* end;
+            long o = strtol(v, &end, 10);
+            if (end != v && o >= 0 && o <= 100) { c->lls_off = (double)o; break; }
+        }
+    c->utc_off = isfinite(c->lls_off) ? c->lls_off : TAI_UTC_SINCE_2017;
+    c->n = g_l1_ntimes;
+    if (!c->n) return;
+    double lo = INFINITY, hi = -INFINITY;
+    double* d = malloc(c->n * sizeof(double));
+    for (size_t i = 0; i < c->n; i++) {
+        double u = g_l1_times[i].tai - c->utc_off;
+        if (u < lo) lo = u;
+        if (u > hi) hi = u;
+        if (d && isfinite(g_l1_times[i].cap)) d[c->n_cap++] = u - g_l1_times[i].cap;
+    }
+    c->first_utc = lo; c->last_utc = hi;
+    if (c->n_cap) {
+        qsort(d, c->n_cap, sizeof(double), cmp_double);
+        c->offset = d[c->n_cap / 2];
+        size_t far = 0;
+        for (size_t i = 0; i < c->n_cap; i++) if (fabs(d[i] - c->offset) > 0.1) far++;
+        c->off_frac = (double)far / (double)c->n_cap;
+    }
+    free(d);
+    c->use = 1;
+    if (!c->n_cap) return;                 /* L1 time is the only packet clock */
+    if (c->off_frac > 0.2) {
+        c->use = 0;
+        snprintf(c->why, sizeof(c->why),
+                 "The L1 time doesn't keep pace with the capture: in %.0f%% of the frames it is more than 0.1 s "
+                 "from its usual difference with the capture clock, so it is frozen, jumping, or damaged.",
+                 100.0 * c->off_frac);
+    } else if (fabs(c->offset) > 5.0 && fabs(fabs(c->offset) - c->utc_off) < 1.0) {
+        c->use = 0;
+        snprintf(c->why, sizeof(c->why),
+                 "The L1 time is %.1f s %s the capture clock, which is the TAI&ndash;UTC offset (%.0f s): the "
+                 "station's L1 time looks to be set %s instead of TAI.",
+                 fabs(c->offset), c->offset < 0 ? "behind" : "ahead of", c->utc_off,
+                 c->offset < 0 ? "to UTC" : "a second TAI&ndash;UTC offset ahead");
+    } else if (have_start && have_media && encoder_agrees(cap_start, media_start) &&
+               !encoder_agrees(cap_start + c->offset, media_start)) {
+        c->use = 0;
+        snprintf(c->why, sizeof(c->why),
+                 "The L1 time is %.1f s %s the capture clock, and the station's encoder clock agrees with the "
+                 "capture clock, so the transmitter's L1 clock is the one that is off.",
+                 fabs(c->offset), c->offset < 0 ? "behind" : "ahead of");
+    }
+}
+
+static void write_value_row(FILE* f, const char* label, const char* info, int warn, const char* fmt, ...) {
+    char v[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(v, sizeof(v), fmt, ap);
+    va_end(ap);
+    fprintf(f, "<tr><td>");
+    write_label_with_info(f, label, info);
+    fprintf(f, "</td><td%s>%s</td></tr>\n", warn ? " style='background-color: #fff3cd;'" : "", v);
+}
+
 void generate_html_report(const char* filename) {
     FILE *f = fopen(filename, "w");
     if (f == NULL) {
@@ -10744,25 +10850,70 @@ void generate_html_report(const char* filename) {
             have_span = 1;
         }
 
+        // The station's encoder clock: the broadcast time of the media, from MPD +
+        // segment numbering / tfdt
+        SegTimeResult span;
+        char which[200];
+        int have_media = segtime_capture_span(&span, which, sizeof(which));
+        int stltp = (g_original_input_type == INPUT_TYPE_STLTP);
+        int debug_file = (g_original_input_type == INPUT_TYPE_DEBUG);
+
+        L1Clock l1;
+        l1clock_analyze(&l1, have_span && !g_timing_estimated && start_s > 0, start_s, have_media, span.start_utc);
+        int from_l1 = 0;               // the capture start below is by the L1 time
+        if (l1.n && l1.use) {
+            if (l1.n_cap && have_span && !g_timing_estimated) {
+                start_s += l1.offset;  // the whole capture moved by one amount
+                from_l1 = 1;
+            } else if (debug_file && g_debug_l1_timed && have_span) {
+                start_s += TAI_UTC_SINCE_2017 - l1.utc_off;   // packet times were built with 37 s
+                from_l1 = 1;
+            } else if (!have_span) {
+                // no capture clock at all (e.g. STLTP without timestamps): the L1 span
+                start_s = l1.first_utc;
+                duration_seconds = l1.last_utc - l1.first_utc;
+                have_span = 1;
+                from_l1 = 2;
+            }
+        }
+
         if (have_span) {
             char start_str[64] = "";
             time_t start_t = (time_t)start_s;
             struct tm *start_tm = localtime(&start_t);
             if (start_tm && start_t > 0) {
+                char info[700];
                 strftime(start_str, sizeof(start_str), "%Y-%m-%d %H:%M:%S %Z", start_tm);
+                if (from_l1 && l1.n_cap && fabs(l1.offset) < 0.005)
+                    snprintf(info, sizeof(info),
+                             "When the first packet %s, by the transmitter's L1 time (GPS-locked), which is sent in "
+                             "every frame. The capture's own clock agrees with it to within 0.01 s (the median "
+                             "over the %zu frames with L1 time).",
+                             stltp ? "went out over the air" : "was sent", l1.n_cap);
+                else if (from_l1 && l1.n_cap)
+                    snprintf(info, sizeof(info),
+                             "When the first packet %s, by the transmitter's L1 time (GPS-locked), which is sent in "
+                             "every frame. The capture's own clock was corrected by %+.2f s, the median difference "
+                             "over the %zu frames with L1 time.",
+                             stltp ? "went out over the air" : "was sent", l1.offset, l1.n_cap);
+                else if (from_l1)
+                    snprintf(info, sizeof(info),
+                             "When the first packet was sent, by the transmitter's L1 time (GPS-locked), which is "
+                             "sent in every frame. This capture has no clock of its own, so the L1 time of its %zu "
+                             "frames is its clock.", l1.n);
+                else
+                    snprintf(info, sizeof(info), "%s",
+                             "When the first packet was captured, by the clock of the device or program that made the capture.");
                 fprintf(f, "<tr><td>");
-                write_label_with_info(f, "Capture Start",
-                    (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed) ?
-                    "When the first packet was sent, by the transmitter's L1 time (GPS-locked), which the HDHomeRun "
-                    "records for every frame in a debug capture." :
-                    "When the first packet was captured, by the clock of the device or program that made the capture.");
+                write_label_with_info(f, "Capture Start", info);
                 fprintf(f, "</td><td>%s</td></tr>\n", start_str);
             }
             const char* dur_info = g_duration_from_segments ?
                 "This capture has no timestamps, so its length comes from the span of the DASH media segments in it. "
                 "Whole segments are counted, so it can be off by up to a segment." :
                 g_timing_estimated ? "This capture has no timestamps; the length was given with -t." :
-                (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed) ?
+                from_l1 == 2 ? "From the first frame's L1 time to the last frame's." :
+                (debug_file && g_debug_l1_timed) ?
                 "From the first packet to the last, by the transmitter's L1 time." :
                 "From the first packet to the last, by the capture's clock.";
             char dur[64];
@@ -10772,10 +10923,43 @@ void generate_html_report(const char* filename) {
             fprintf(f, "</td><td>%s</td></tr>\n", dur);
         }
 
-        // Broadcast (encoder) time of the media in the capture, from MPD + segment numbering / tfdt
-        SegTimeResult span;
-        char which[200];
-        if (segtime_capture_span(&span, which, sizeof(which))) {
+        // L1 time vs. the capture's own clock
+        if (l1.n && l1.n_cap) {
+            double d = -l1.offset;     // capture clock minus L1 time
+            if (fabs(d) < 0.005) d = 0;
+            int warn = stltp ? (d > 0.5 || d < -5.0) : fabs(d) > 0.5;
+            char info[800];
+            snprintf(info, sizeof(info),
+                     "How far the capture's clock was from the transmitter's L1 time: the median over %zu frames; "
+                     "positive means the capture clock was ahead. %s%s",
+                     l1.n_cap,
+                     stltp ? "STLTP is sent to the transmitter ahead of air, so a capture of it sees each frame "
+                             "before the L1 time it goes out at; a lead of up to a few seconds is normal. " :
+                             "Within half a second is normal for a computer clock kept by NTP. ",
+                     l1.use ? "" : "The L1 time was not used: see L1 Time.");
+            write_value_row(f, "Capture Clock vs. L1 Time", info, warn && l1.use, "%+.2f seconds%s",
+                            d, (l1.use && fabs(d) >= 0.005) ? (d > 0 ? " (capture clock ahead)" : " (capture clock behind)") : "");
+        }
+        if (l1.n && !l1.use) {
+            char a[64];
+            segtime_format_local(l1.first_utc, a, sizeof(a));
+            write_value_row(f, "L1 Time", l1.why, 1, "%s &ndash; not used; times are by the capture's clock", a);
+        }
+        if (l1.n) {
+            int warn = isfinite(l1.lls_off) && l1.lls_off != TAI_UTC_SINCE_2017;
+            char info[600];
+            snprintf(info, sizeof(info),
+                     "L1 time counts TAI seconds, which run ahead of UTC by the leap seconds since 1972 (37 since "
+                     "2017). %s",
+                     isfinite(l1.lls_off) ?
+                     (warn ? "The station's SystemTime gives a different value; it was used, but is likely wrong." :
+                             "Taken from the station's SystemTime table.") :
+                     "The capture has no SystemTime table, so the current value was used.");
+            write_value_row(f, "TAI&ndash;UTC Offset", info, warn, "%.0f seconds%s", l1.utc_off,
+                            isfinite(l1.lls_off) ? " (SystemTime)" : " (assumed)");
+        }
+
+        if (have_media) {
             char a[64], b[64], dur[64], info[512];
             segtime_format_local(span.start_utc, a, sizeof(a));
             segtime_format_local(span.end_utc, b, sizeof(b));
@@ -10791,13 +10975,13 @@ void generate_html_report(const char* filename) {
             if (have_span && !g_timing_estimated && start_s > 0) {
                 double d = start_s - span.start_utc;
                 snprintf(info, sizeof(info),
-                         "The first packet was captured %.1f seconds %s the media it carries begins. A few seconds "
-                         "later is normal: the station encodes and sends each segment after its media time. A large "
-                         "or negative value means the capture's clock and the station's encoder clock disagree.",
-                         fabs(d), d >= 0 ? "after" : "before");
-                fprintf(f, "<tr><td>");
-                write_label_with_info(f, "Capture vs. Broadcast Time", info);
-                fprintf(f, "</td><td>%+.1f seconds</td></tr>\n", d);
+                         "The first packet was %s %.1f seconds %s the media it carries begins. A few seconds "
+                         "later is normal: the station encodes and sends each segment after its media time. More than "
+                         "15 seconds after or 5 before means %s and the station's encoder clock disagree.",
+                         from_l1 ? "sent" : "captured", fabs(d), d >= 0 ? "after" : "before",
+                         from_l1 ? "the transmitter's L1 time" : "the capture's clock");
+                write_value_row(f, from_l1 ? "L1 vs. Broadcast Time" : "Capture vs. Broadcast Time", info,
+                                !encoder_agrees(start_s, span.start_utc), "%+.1f seconds", d);
             }
         }
     }

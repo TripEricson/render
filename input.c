@@ -2506,6 +2506,36 @@ process_post_pointer:
 // Process Preamble (L1 Signaling)
 // ============================================================================
 
+/* The frame's L1 time from a preamble: L1B_time_info_flag (L1-Basic bits 5-6)
+ * says whether L1-Detail carries it and how precisely; L1-Detail starts with
+ * version (4), num_rf (3), num_rf x (bonded BSID 16 + reserved 3), then
+ * time_sec (32), time_msec (10), and usec (10) / nsec (10) by precision. */
+static uint64_t pre_bits(const uint8_t* d, size_t* bit, int nb) {
+    uint64_t v = 0;
+    for (int k = 0; k < nb; k++, (*bit)++) v = (v << 1) | ((d[*bit >> 3] >> (7 - (*bit & 7))) & 1);
+    return v;
+}
+
+static void preamble_l1_time(depack_ctx_t* ctx, const uint8_t* p, size_t n) {
+    if (n < STLTP_L1_BASIC_SIZE + 8) return;
+    int flag = (p[0] >> 1) & 3;
+    if (!flag) return;
+    const uint8_t* d = p + STLTP_L1_BASIC_SIZE;
+    size_t dbits = (n - STLTP_L1_BASIC_SIZE) * 8, bit = 0;
+    pre_bits(d, &bit, 4);
+    unsigned num_rf = (unsigned)pre_bits(d, &bit, 3);
+    if (bit + num_rf * 19 + 32 + 30 > dbits) return;
+    for (unsigned i = 0; i < num_rf; i++) pre_bits(d, &bit, 19);
+    uint32_t sec = (uint32_t)pre_bits(d, &bit, 32);
+    unsigned ms = (unsigned)pre_bits(d, &bit, 10), us = 0, ns = 0;
+    if (flag > 1) us = (unsigned)pre_bits(d, &bit, 10);
+    if (flag > 2) ns = (unsigned)pre_bits(d, &bit, 10);
+    if (ms > 999 || us > 999 || ns > 999) return;
+    double tai = sec + ms / 1e3 + us / 1e6 + ns / 1e9;
+    if (tai < 1.4e9 || tai > 2.6e9) return;
+    l1_time_add(ctx->cur_ts_us ? ctx->cur_ts_us / 1e6 : NAN, tai);
+}
+
 static void process_preamble(depack_ctx_t* ctx, const uint8_t* data, size_t len) {
     if (len < 2) return;
     
@@ -2513,6 +2543,7 @@ static void process_preamble(depack_ctx_t* ctx, const uint8_t* data, size_t len)
     if (preamble_len > len - 2) return;
     
     ctx->preamble_count++;
+    preamble_l1_time(ctx, data + 2, preamble_len);
     
     // Extract L1-Basic (first 25 bytes after length field)
     if (preamble_len >= STLTP_L1_BASIC_SIZE && ctx->l1_basic_size == 0) {
@@ -4004,7 +4035,23 @@ double g_debug_l1_first = 0, g_debug_l1_last = 0;
 size_t g_debug_l1_records = 0;
 void (*g_debug_signaling_cb)(const uint8_t* sig, int len) = NULL;
 
-static int debug_l1_record(const uint8_t* b, size_t avail, double* utc) {
+l1_time_rec_t* g_l1_times = NULL;
+size_t g_l1_ntimes = 0;
+static size_t g_l1_cap = 0;
+
+void l1_time_add(double cap, double tai) {
+    if (g_l1_ntimes == g_l1_cap) {
+        size_t nc = g_l1_cap ? 2 * g_l1_cap : 1024;
+        l1_time_rec_t* n = realloc(g_l1_times, nc * sizeof(*n));
+        if (!n) return;
+        g_l1_times = n; g_l1_cap = nc;
+    }
+    g_l1_times[g_l1_ntimes].cap = cap;
+    g_l1_times[g_l1_ntimes].tai = tai;
+    g_l1_ntimes++;
+}
+
+int l1_time_record(const uint8_t* b, size_t avail, double* tai) {
     if (avail < 13 || b[0] != 0x08 || b[1] || b[2] != 0x05 || b[3] != 0xF0 || b[4] != 0x07) return 0;
     uint64_t v = 0;
     for (int k = 5; k < 13; k++) v = (v << 8) | b[k];
@@ -4012,9 +4059,19 @@ static int debug_l1_record(const uint8_t* b, size_t avail, double* utc) {
     uint32_t sec = (uint32_t)(v >> 30);
     unsigned ms = (v >> 20) & 0x3FF, us = (v >> 10) & 0x3FF, ns = v & 0x3FF;
     if (ms > 999 || us > 999 || ns > 999) return 0;
-    double t = sec - 37.0 + ms / 1e3 + us / 1e6 + ns / 1e9;     /* TAI -> UTC */
+    double t = sec + ms / 1e3 + us / 1e6 + ns / 1e9;
     if (t < 1.4e9 || t > 2.6e9) return 0;
-    *utc = t;
+    *tai = t;
+    return 1;
+}
+
+/* The packet times of a debug file are built before its LLS is read, so they
+ * use the TAI-UTC offset in force since 2017; the report corrects them if the
+ * station's SystemTime gives another. */
+static int debug_l1_record(const uint8_t* b, size_t avail, double* utc) {
+    double tai;
+    if (!l1_time_record(b, avail, &tai)) return 0;
+    *utc = tai - 37.0;
     return 1;
 }
 
@@ -4110,6 +4167,7 @@ int create_virtual_pcap_from_debug(const char *debug_filename, uint8_t **pcap_da
         l1rate = (double)(l1pos[nl1 - 1] - l1pos[0]) / (l1utc[nl1 - 1] - l1utc[0]);
     g_debug_l1_timed = (l1rate > 0);
     g_debug_l1_records = nl1;
+    for (size_t i = 0; g_debug_l1_timed && i < nl1; i++) l1_time_add(NAN, l1utc[i] + 37.0);
     if (g_debug_l1_timed) {
         g_debug_l1_first = l1utc[0] - (double)l1pos[0] / l1rate;
         g_debug_l1_last = l1utc[nl1 - 1] + (double)(cleaned_len - l1pos[nl1 - 1]) / l1rate;

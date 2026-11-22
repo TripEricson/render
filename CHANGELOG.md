@@ -26,6 +26,22 @@
   timestamps, "First Packet vs. Media Time" shows delivery latency plus any
   capture clock error.
 
+### Capture time
+- The transmitter's L1 time is the reference for when a capture was made,
+  wherever it is present: debug files, STLTP (the L1-Detail time of each
+  preamble) and pcaps carrying the L1 time records in EtherType 0x88B5
+  frames. A capture with its own clock is moved by one amount, the median
+  difference over all frames, so packet spacing is unchanged.
+- Input Info shows the capture clock against the L1 time (flagged past 0.5 s;
+  for STLTP a lead of up to 5 s is normal), the TAI-UTC offset (from the
+  station's SystemTime, flagged if not 37 s) and the first packet against the
+  station's encoder clock (flagged outside -5 to +15 s).
+- The L1 time is set aside, with the reason shown, when it doesn't keep pace
+  with the capture, is off by exactly the TAI-UTC offset, or disagrees with
+  both the capture clock and the encoder clock.
+- STLTP captures without timestamps get their start and length from the L1
+  time.
+
 ### PCAP input
 - ALP signaling packets (such as the LMT) carried in Ethernet frames with the
   IEEE local experimental EtherType 0x88B5 are read into the LMT section
