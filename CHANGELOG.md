@@ -57,6 +57,9 @@
   tables are indexed by a hash of their content. On stations whose tables
   change slightly with each repetition this took minutes (one capture went
   from 367 s to a fraction of that).
+- Working out each packet's media type (video, audio, captions…) from the
+  S-TSID no longer searches every stored table each time; the answer for each
+  stream is remembered and only newly stored tables are searched.
 - Built with the compiler's optimizer (-O2); the build has no warnings.
 - Reports are byte-identical to before, apart from the run time stamps; the
   work on a test capture dropped by more than half.

@@ -2695,118 +2695,161 @@ const char* infer_content_type_from_context(const char* dest_ip, const char* des
     return "Media";
 }
 
-const char* get_media_type_from_stsid(const char* dest_ip, const char* dest_port, uint32_t tsi) {
-    //printf("ENTERED get_media_type_from_stsid with %s:%s TSI=%u\n", dest_ip, dest_port, tsi);
-    //printf("DEBUG S-TSID LOOKUP: Searching for %s:%s TSI=%u\n", dest_ip, dest_port, tsi);
-    
-    // Search through S-TSID tables to find media type for this TSI
-    //printf("DEBUG S-TSID: Starting loop through %d total tables\n", g_lls_table_count);
-    for (int i = 0; i < g_lls_table_count; i++) {
-        //printf("DEBUG S-TSID: Checking table %d, type=%d\n", i, g_lls_tables[i].type);
-        if (g_lls_tables[i].type == TABLE_TYPE_STSID) {
-            //printf("DEBUG S-TSID LOOKUP: Checking table %d: IP='%s' vs '%s', Port='%s' vs '%s'\n", 
-            //       i, g_lls_tables[i].destinationIp, dest_ip, 
-            //       g_lls_tables[i].destinationPort, dest_port);
-            
-            if (strcmp(g_lls_tables[i].destinationIp, dest_ip) == 0 &&
-                strcmp(g_lls_tables[i].destinationPort, dest_port) == 0) {
-                
-                //printf("DEBUG S-TSID LOOKUP: Found matching S-TSID table for %s:%s\n", dest_ip, dest_port);
-                
-                StsidData* stsid_data = (StsidData*)g_lls_tables[i].parsed_data;
-                StsidLogicalStream* ls = stsid_data->head_ls;
-                
-                while (ls) {
-                    //printf("DEBUG S-TSID LOOKUP: Checking LS TSI=%s against target %u\n", ls->tsi, tsi);
-                    if (atoi(ls->tsi) == (int)tsi) {
-                        //printf("DEBUG S-TSID LOOKUP: MATCH! TSI=%u contentType=%s repId=%s\n", 
-                        //       tsi, ls->contentType, ls->repId);
-                        
-                        // Try to determine media type from stream-level content type
-                        if (strstr(ls->contentType, "video") || strstr(ls->contentType, "Video")) {
-                            return "Video";
-                        } else if (strstr(ls->contentType, "audio") || strstr(ls->contentType, "Audio")) {
-                            return "Audio";  
-                        } else if (strstr(ls->contentType, "subtitles") || strstr(ls->contentType, "application/ttml") || 
-                                   strstr(ls->contentType, "text")) {
-                            return "Captions";
-                        }
-                        
-                        // Check file entries for ESG content types (SGDD/SGDU)
-                        // These have MIME types like:
-                        //   application/vnd.oma.bcast.sgdd+xml  (Service Guide Delivery Descriptor)
-                        //   application/vnd.oma.bcast.sgdu      (Service Guide Delivery Unit)
-                        if (ls->head_file) {
-                            int has_sgdd = 0, has_sgdu = 0;
-                            StsidFileEntry* fe = ls->head_file;
-                            while (fe) {
-                                if (strstr(fe->content_type, "sgdd")) {
-                                    has_sgdd = 1;
-                                } else if (strstr(fe->content_type, "sgdu")) {
-                                    has_sgdu = 1;
-                                }
-                                fe = fe->next;
-                            }
-                            if (has_sgdd && !has_sgdu) return "ESG SGDD";
-                            if (has_sgdu && !has_sgdd) return "ESG SGDU";
-                            if (has_sgdd && has_sgdu)  return "ESG SGDD+SGDU";
-                            
-                            // For multipart/related and other generic types,
-                            // try to derive a useful label from the filename
-                            StsidFileEntry* fe2 = ls->head_file;
-                            while (fe2) {
-                                // Check content_type for multipart/related packages
-                                if (strstr(fe2->content_type, "multipart/related")) {
-                                    // Use filename to identify the package
-                                    static char pkg_label[64];
-                                    if (strcasestr(fe2->content_location, "weather")) {
-                                        return "App (Weather)";
-                                    } else if (strcasestr(fe2->content_location, "app") || 
-                                               strcasestr(fe2->content_location, "App")) {
-                                        return "App (Interactive)";
-                                    } else if (strcasestr(fe2->content_location, "alert")) {
-                                        return "App (Alerts)";
-                                    } else if (strcasestr(fe2->content_location, "news")) {
-                                        return "App (News)";
-                                    } else if (strcasestr(fe2->content_location, "score")) {
-                                        return "App (Scores)";
-                                    } else if (fe2->content_location[0]) {
-                                        // Use the filename itself as the label
-                                        // Extract just the filename (strip path)
-                                        const char* basename = strrchr(fe2->content_location, '/');
-                                        basename = basename ? basename + 1 : fe2->content_location;
-                                        // Strip extension
-                                        snprintf(pkg_label, sizeof(pkg_label), "App (%.50s)", basename);
-                                        char* dot = strrchr(pkg_label, '.');
-                                        if (dot && dot > pkg_label + 5) {
-                                            *dot = ')';
-                                            *(dot + 1) = '\0';
-                                        }
-                                        return pkg_label;
-                                    }
-                                    return "App Package";
-                                }
-                                fe2 = fe2->next;
-                            }
-                        }
-                        
-                        // Fall back to stream-level contentType if set
-                        if (strlen(ls->contentType) > 0) {
-                            // Check for generic application types that might be ESG
-                            if (strstr(ls->contentType, "application")) {
-                                return "Captions";
-                            }
-                            return ls->contentType;
-                        }
-                    }
-                    ls = ls->next;
+/* The label for one S-TSID logical stream whose TSI matched, exactly as the
+ * lookup always worked it out; NULL if the stream gives none (keep looking). */
+static const char* stsid_ls_label(StsidLogicalStream* ls) {
+        // Try to determine media type from stream-level content type
+        if (strstr(ls->contentType, "video") || strstr(ls->contentType, "Video")) {
+            return "Video";
+        } else if (strstr(ls->contentType, "audio") || strstr(ls->contentType, "Audio")) {
+            return "Audio";  
+        } else if (strstr(ls->contentType, "subtitles") || strstr(ls->contentType, "application/ttml") || 
+                   strstr(ls->contentType, "text")) {
+            return "Captions";
+        }
+        
+        // Check file entries for ESG content types (SGDD/SGDU)
+        // These have MIME types like:
+        //   application/vnd.oma.bcast.sgdd+xml  (Service Guide Delivery Descriptor)
+        //   application/vnd.oma.bcast.sgdu      (Service Guide Delivery Unit)
+        if (ls->head_file) {
+            int has_sgdd = 0, has_sgdu = 0;
+            StsidFileEntry* fe = ls->head_file;
+            while (fe) {
+                if (strstr(fe->content_type, "sgdd")) {
+                    has_sgdd = 1;
+                } else if (strstr(fe->content_type, "sgdu")) {
+                    has_sgdu = 1;
                 }
-                //printf("DEBUG S-TSID LOOKUP: No matching TSI found in S-TSID table\n");
+                fe = fe->next;
+            }
+            if (has_sgdd && !has_sgdu) return "ESG SGDD";
+            if (has_sgdu && !has_sgdd) return "ESG SGDU";
+            if (has_sgdd && has_sgdu)  return "ESG SGDD+SGDU";
+            
+            // For multipart/related and other generic types,
+            // try to derive a useful label from the filename
+            StsidFileEntry* fe2 = ls->head_file;
+            while (fe2) {
+                // Check content_type for multipart/related packages
+                if (strstr(fe2->content_type, "multipart/related")) {
+                    // Use filename to identify the package
+                    static char pkg_label[64];
+                    if (strcasestr(fe2->content_location, "weather")) {
+                        return "App (Weather)";
+                    } else if (strcasestr(fe2->content_location, "app") || 
+                               strcasestr(fe2->content_location, "App")) {
+                        return "App (Interactive)";
+                    } else if (strcasestr(fe2->content_location, "alert")) {
+                        return "App (Alerts)";
+                    } else if (strcasestr(fe2->content_location, "news")) {
+                        return "App (News)";
+                    } else if (strcasestr(fe2->content_location, "score")) {
+                        return "App (Scores)";
+                    } else if (fe2->content_location[0]) {
+                        // Use the filename itself as the label
+                        // Extract just the filename (strip path)
+                        const char* basename = strrchr(fe2->content_location, '/');
+                        basename = basename ? basename + 1 : fe2->content_location;
+                        // Strip extension
+                        snprintf(pkg_label, sizeof(pkg_label), "App (%.50s)", basename);
+                        char* dot = strrchr(pkg_label, '.');
+                        if (dot && dot > pkg_label + 5) {
+                            *dot = ')';
+                            *(dot + 1) = '\0';
+                        }
+                        return pkg_label;
+                    }
+                    return "App Package";
+                }
+                fe2 = fe2->next;
             }
         }
+        
+        // Fall back to stream-level contentType if set
+        if (strlen(ls->contentType) > 0) {
+            // Check for generic application types that might be ESG
+            if (strstr(ls->contentType, "application")) {
+                return "Captions";
+            }
+            return ls->contentType;
+        }
+    return NULL;
+}
+
+/* The original lookup: the first S-TSID table for this destination, in table
+ * order, with a stream of this TSI that gives a label. */
+static const char* get_media_type_from_stsid_uncached(const char* dest_ip, const char* dest_port, uint32_t tsi) {
+    for (int i = 0; i < g_lls_table_count; i++) {
+        if (g_lls_tables[i].type != TABLE_TYPE_STSID) continue;
+        if (strcmp(g_lls_tables[i].destinationIp, dest_ip) != 0 || strcmp(g_lls_tables[i].destinationPort, dest_port) != 0) continue;
+        StsidData* stsid_data = (StsidData*)g_lls_tables[i].parsed_data;
+        for (StsidLogicalStream* ls = stsid_data->head_ls; ls; ls = ls->next)
+            if (atoi(ls->tsi) == (int)tsi) {
+                const char* l = stsid_ls_label(ls);
+                if (l) return l;
+            }
     }
-    
-    //printf("DEBUG S-TSID LOOKUP: No S-TSID table found for %s:%s\n", dest_ip, dest_port);
+    return "Media";
+}
+
+/* This runs for every packet and scanned every stored table. Tables are only
+ * appended while packets are processed, and the lookup returns at the first
+ * table that answers, so for each (destination, TSI) it is enough to remember
+ * which table and stream answered (later tables can't change that), or, if none
+ * did yet, how far the list was searched (then only newer tables are searched).
+ * The label itself is still worked out by stsid_ls_label(), as before. If the
+ * list ever shrinks or the answering table changed, it searches from the start. */
+typedef struct {
+    char ip[48], port[12]; uint32_t tsi; int used;
+    int table; void* parsed; StsidLogicalStream* ls;   /* the answer, table -1 if none yet */
+    int searched;                                       /* tables searched for one */
+} StsidLookup;
+#define STSID_LOOKUPS 4096
+static StsidLookup g_stsid_lookup[STSID_LOOKUPS];
+
+const char* get_media_type_from_stsid(const char* dest_ip, const char* dest_port, uint32_t tsi) {
+    if (strlen(dest_ip) >= sizeof(g_stsid_lookup[0].ip) || strlen(dest_port) >= sizeof(g_stsid_lookup[0].port))
+        return get_media_type_from_stsid_uncached(dest_ip, dest_port, tsi);
+    uint32_t h = 2166136261u;
+    for (const char* c = dest_ip; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    for (const char* c = dest_port; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    h = (h ^ tsi) * 16777619u;
+    StsidLookup* e = NULL;
+    for (int probe = 0; probe < STSID_LOOKUPS; probe++) {
+        StsidLookup* c = &g_stsid_lookup[(h + probe) & (STSID_LOOKUPS - 1)];
+        if (!c->used) {
+            c->used = 1; strcpy(c->ip, dest_ip); strcpy(c->port, dest_port); c->tsi = tsi;
+            c->table = -1; c->searched = 0; e = c; break;
+        }
+        if (c->tsi == tsi && strcmp(c->ip, dest_ip) == 0 && strcmp(c->port, dest_port) == 0) { e = c; break; }
+    }
+    if (!e) return get_media_type_from_stsid_uncached(dest_ip, dest_port, tsi);
+
+    if (g_lls_table_count < e->searched) { e->table = -1; e->searched = 0; }
+    if (e->table >= 0) {
+        if (e->table < g_lls_table_count && g_lls_tables[e->table].type == TABLE_TYPE_STSID &&
+            g_lls_tables[e->table].parsed_data == e->parsed) {
+            const char* l = stsid_ls_label(e->ls);
+            if (l) return l;
+        }
+        e->table = -1; e->searched = 0;                 /* changed under us: start over */
+    }
+    for (int i = e->searched; i < g_lls_table_count; i++) {
+        if (g_lls_tables[i].type != TABLE_TYPE_STSID) continue;
+        if (strcmp(g_lls_tables[i].destinationIp, dest_ip) != 0 || strcmp(g_lls_tables[i].destinationPort, dest_port) != 0) continue;
+        StsidData* stsid_data = (StsidData*)g_lls_tables[i].parsed_data;
+        for (StsidLogicalStream* ls = stsid_data->head_ls; ls; ls = ls->next)
+            if (atoi(ls->tsi) == (int)tsi) {
+                const char* l = stsid_ls_label(ls);
+                if (l) {
+                    e->table = i; e->parsed = g_lls_tables[i].parsed_data; e->ls = ls;
+                    e->searched = g_lls_table_count;
+                    return l;
+                }
+            }
+    }
+    e->searched = g_lls_table_count;
     return "Media";
 }
 
@@ -5090,9 +5133,10 @@ static void table_index_add(int i) {
 }
 
 static void table_index_sync(void) {
-    int stale = g_lls_table_count < g_tables_indexed;
-    for (int i = 0; i < g_tables_indexed && !stale; i++)
-        if (g_table_key[i] != g_lls_tables[i].content_id) stale = 1;
+    /* tables are only appended while packets are processed; a shrink, or the
+     * last indexed entry replaced, means the list was rewritten: rebuild */
+    int stale = g_lls_table_count < g_tables_indexed ||
+                (g_tables_indexed > 0 && g_table_key[g_tables_indexed - 1] != g_lls_tables[g_tables_indexed - 1].content_id);
     if (stale) {
         memset(g_table_bucket, 0, sizeof(g_table_bucket));
         g_tables_indexed = 0;
