@@ -5057,6 +5057,49 @@ void store_slt_destinations(SltData* slt_data) {
 /**
  * @brief Checks if a table is unique and stores it if so.
  */
+/* Index of the stored tables by a hash of (type, content). The duplicate check
+ * below compared each new table's content against every stored table of the
+ * same type and destination; on stations whose tables change slightly from one
+ * repetition to the next, thousands pile up and that check was most of the run
+ * time. Now only tables with the same hash are compared, with the same test as
+ * before, so the outcome is identical: any table the old loop matched has the
+ * same type and content, hence the same hash. Tables are only appended while
+ * packets are processed; the index is rebuilt if the list ever shrinks or an
+ * entry was replaced. */
+#define TABLE_HASH_BUCKETS (1u << 17)
+static int g_table_bucket[TABLE_HASH_BUCKETS];   /* table index + 1; 0 = empty */
+static int g_table_next[MAX_TABLES];             /* next table in the bucket (index + 1) */
+static uint64_t g_table_hash[MAX_TABLES];
+static const char* g_table_key[MAX_TABLES];      /* content_id the entry was indexed with */
+static int g_tables_indexed = 0;
+
+static uint64_t table_content_hash(TableType type, const char* content, size_t len) {
+    uint64_t h = 1469598103934665603ULL ^ (uint64_t)(unsigned)type;
+    for (size_t i = 0; i < len; i++) h = (h ^ (uint8_t)content[i]) * 1099511628211ULL;
+    return h;
+}
+
+static void table_index_add(int i) {
+    const char* c = g_lls_tables[i].content_id;
+    uint64_t h = c ? table_content_hash(g_lls_tables[i].type, c, strlen(c)) : 0;
+    uint32_t b = (uint32_t)(h ^ (h >> 32)) & (TABLE_HASH_BUCKETS - 1);
+    g_table_hash[i] = h;
+    g_table_key[i] = c;
+    g_table_next[i] = g_table_bucket[b];
+    g_table_bucket[b] = i + 1;
+}
+
+static void table_index_sync(void) {
+    int stale = g_lls_table_count < g_tables_indexed;
+    for (int i = 0; i < g_tables_indexed && !stale; i++)
+        if (g_table_key[i] != g_lls_tables[i].content_id) stale = 1;
+    if (stale) {
+        memset(g_table_bucket, 0, sizeof(g_table_bucket));
+        g_tables_indexed = 0;
+    }
+    for (; g_tables_indexed < g_lls_table_count; g_tables_indexed++) table_index_add(g_tables_indexed);
+}
+
 void store_unique_table(const char* content, int len, TableType type, void* parsed_data, const char* destIp, const char* destPort, int is_in_smt, int smt_sig_index) {
     // Validate completeness for critical table types
     if (type == TABLE_TYPE_MPD || type == TABLE_TYPE_STSID) {
@@ -5091,8 +5134,14 @@ void store_unique_table(const char* content, int len, TableType type, void* pars
         return;
     }
 
-    for (int i = 0; i < g_lls_table_count; i++) {
-         if (g_lls_tables[i].type == type) {
+    /* A stored table can only match if its content is exactly these len bytes
+     * (content with a NUL inside never matched: its stored copy is shorter). */
+    table_index_sync();
+    if (len >= 0 && strnlen(content, (size_t)len) == (size_t)len) {
+        uint64_t h = table_content_hash(type, content, (size_t)len);
+        for (int k = g_table_bucket[(uint32_t)(h ^ (h >> 32)) & (TABLE_HASH_BUCKETS - 1)]; k; k = g_table_next[k - 1]) {
+            int i = k - 1;
+            if (g_table_hash[i] != h || g_lls_tables[i].type != type || !g_lls_tables[i].content_id) continue;
             int ip_match = (destIp && strlen(destIp) > 0) ? 
                            (strcmp(g_lls_tables[i].destinationIp, destIp) == 0) : 
                            (strlen(g_lls_tables[i].destinationIp) == 0);
@@ -5100,7 +5149,7 @@ void store_unique_table(const char* content, int len, TableType type, void* pars
                              (strcmp(g_lls_tables[i].destinationPort, destPort) == 0) : 
                              (strlen(g_lls_tables[i].destinationPort) == 0);
 
-            if (ip_match && port_match && strncmp(g_lls_tables[i].content_id, content, len) == 0 && strlen(g_lls_tables[i].content_id) == len) {
+            if (ip_match && port_match && strncmp(g_lls_tables[i].content_id, content, len) == 0 && strlen(g_lls_tables[i].content_id) == (size_t)len) {
                 free_parsed_data(&(LlsTable){ .type = type, .parsed_data = parsed_data });
                 return; 
             }

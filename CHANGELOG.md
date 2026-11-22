@@ -53,6 +53,10 @@
 - The duplicate-table check normalizes each document once instead of once per
   pair compared, which was most of the run time on long captures.
 - Per-packet work no longer scans every stored table or every data stream.
+- Storing a table no longer compares it with every stored table of its type:
+  tables are indexed by a hash of their content. On stations whose tables
+  change slightly with each repetition this took minutes (one capture went
+  from 367 s to a fraction of that).
 - Built with the compiler's optimizer (-O2); the build has no warnings.
 - Reports are byte-identical to before, apart from the run time stamps; the
   work on a test capture dropped by more than half.
