@@ -752,20 +752,18 @@ static int generate_lmt_plp_section(FILE* f) {
         if (g_data_usage[i].is_lls && g_data_usage[i].total_bytes > 0) lls_seen = 1;
     int lls_plp = (lls_seen && nlocked == 1) ? last_locked : -1;
 
-    fprintf(f, "<details><summary>L1 Information - %d PLP%s (L1 BSID: not in capture)</summary>\n",
+    /* laid out like generate_enhanced_l1_section(): heading, then the table, uncollapsed */
+    fprintf(f, "<h2>Physical Layer Pipes - %d PLP%s (L1 BSID: not in capture)</h2>\n",
             n, n == 1 ? "" : "s");
-    fprintf(f, "<div class='details-content'>\n");
-    fprintf(f, "<h3>Physical Layer Pipes (PLPs)</h3>\n");
-    fprintf(f, "<table>\n<thead><tr><th>PLP ID</th><th>SFI</th><th>Modulation</th><th>Code Rate</th><th>Layer</th><th>TI Mode</th><th>LLS</th><th>Lock</th><th>Required SNR (dB)</th><th>Bitrate</th></tr></thead>\n<tbody>\n");
+    fprintf(f, "<table>\n<thead><tr><th>PLP ID</th><th>SFI</th><th>Modulation</th><th>Code Rate</th><th>Layer</th><th>TI Mode</th><th>LLS</th><th>Lock</th><th>Required SNR</th><th>Bitrate</th></tr></thead>\n<tbody>\n");
     for (int k = 0; k < n; k++) {
         fprintf(f, "<tr><td>%d</td><td></td><td></td><td></td><td></td><td></td>", ids[k]);
         fprintf(f, "<td>%s</td><td>%s</td><td>N/A</td><td>N/A</td></tr>\n",
                 lls_plp < 0 ? "" : (ids[k] == lls_plp ? "Yes" : "No"), locked[k] ? "Yes" : "No");
     }
     fprintf(f, "</tbody></table>\n");
-    fprintf(f, "<p><small>The capture has no L1 signaling: the PLPs are the ones the LMT lists, and Lock is "
+    fprintf(f, "<p><small>This capture has no L1 signaling: the PLPs are the ones the LMT lists, and Lock is "
                "whether the capture has data for the PLP's multicasts.</small></p>\n");
-    fprintf(f, "</div></details>\n");
     return 1;
 }
 
