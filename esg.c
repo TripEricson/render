@@ -1,5 +1,6 @@
 #include "esg.h"
 #include "structures.h"
+#include "utility.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -594,7 +595,7 @@ void parse_esg_schedule(xmlNodePtr schedule_node, EsgFragmentData* esg_data) {
     if (!target_service && strlen(serviceId) > 0) {
         target_service = calloc(1, sizeof(EsgServiceInfo));
         if (target_service) {
-            strncpy(target_service->id, serviceId, sizeof(target_service->id)-1);
+            copy_str(target_service->id, sizeof(target_service->id), serviceId);
             target_service->next = esg_data->services;
             esg_data->services = target_service;
         }
@@ -941,10 +942,10 @@ EsgFragmentData* correlate_esg_fragments(const char* destIp, const char* destPor
                     found = 1;
                     // Merge additional data if needed
                     if (strlen(existing->name) == 0 && strlen(svc->name) > 0) {
-                        strncpy(existing->name, svc->name, sizeof(existing->name)-1);
+                        copy_str(existing->name, sizeof(existing->name), svc->name);
                     }
                     if (strlen(existing->description) == 0 && strlen(svc->description) > 0) {
-                        strncpy(existing->description, svc->description, sizeof(existing->description)-1);
+                        copy_str(existing->description, sizeof(existing->description), svc->description);
                     }
                     // Merge schedule events from this fragment
                     if (svc->schedule) {
@@ -1009,10 +1010,10 @@ EsgFragmentData* correlate_esg_fragments(const char* destIp, const char* destPor
                     found = 1;
                     // Merge data
                     if (strlen(existing->title) == 0 && strlen(prog->title) > 0) {
-                        strncpy(existing->title, prog->title, sizeof(existing->title)-1);
+                        copy_str(existing->title, sizeof(existing->title), prog->title);
                     }
                     if (strlen(existing->description) == 0 && strlen(prog->description) > 0) {
-                        strncpy(existing->description, prog->description, sizeof(existing->description)-1);
+                        copy_str(existing->description, sizeof(existing->description), prog->description);
                     }
                     break;
                 }
@@ -1238,16 +1239,16 @@ EsgMergedData* merge_esg_fragments_for_display(const char* service_ip,
                     found = 1;
                     // Merge missing data
                     if (strlen(existing->name) == 0 && strlen(svc->name) > 0) {
-                        strncpy(existing->name, svc->name, sizeof(existing->name)-1);
+                        copy_str(existing->name, sizeof(existing->name), svc->name);
                     }
                     if (strlen(existing->description) == 0 && strlen(svc->description) > 0) {
-                        strncpy(existing->description, svc->description, sizeof(existing->description)-1);
+                        copy_str(existing->description, sizeof(existing->description), svc->description);
                     }
                     if (strlen(existing->majorChannel) == 0 && strlen(svc->majorChannel) > 0) {
-                        strncpy(existing->majorChannel, svc->majorChannel, sizeof(existing->majorChannel)-1);
+                        copy_str(existing->majorChannel, sizeof(existing->majorChannel), svc->majorChannel);
                     }
                     if (strlen(existing->minorChannel) == 0 && strlen(svc->minorChannel) > 0) {
-                        strncpy(existing->minorChannel, svc->minorChannel, sizeof(existing->minorChannel)-1);
+                        copy_str(existing->minorChannel, sizeof(existing->minorChannel), svc->minorChannel);
                     }
                     if (!existing->icons && svc->icons) {
                         existing->icons = svc->icons;
@@ -1315,7 +1316,7 @@ EsgMergedData* merge_esg_fragments_for_display(const char* service_ip,
             // Determine service ID for this program
             char prog_service_id[256] = "";
             if (strlen(prog->serviceRef) > 0) {
-                strncpy(prog_service_id, prog->serviceRef, sizeof(prog_service_id)-1);
+                copy_str(prog_service_id, sizeof(prog_service_id), prog->serviceRef);
             } else {
                 const char* content_marker = strstr(prog->id, "Content-");
                 if (content_marker) {
@@ -1348,10 +1349,10 @@ EsgMergedData* merge_esg_fragments_for_display(const char* service_ip,
                 if (strcmp(existing->id, prog->id) == 0) {
                     found = 1;
                     if (strlen(existing->title) == 0 && strlen(prog->title) > 0) {
-                        strncpy(existing->title, prog->title, sizeof(existing->title)-1);
+                        copy_str(existing->title, sizeof(existing->title), prog->title);
                     }
                     if (strlen(existing->description) == 0 && strlen(prog->description) > 0) {
-                        strncpy(existing->description, prog->description, sizeof(existing->description)-1);
+                        copy_str(existing->description, sizeof(existing->description), prog->description);
                     }
                     if (!existing->icons && prog->icons) {
                         existing->icons = prog->icons;

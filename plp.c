@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <time.h>
 #include "plp.h"
+#include "utility.h"
 #include "l1_detail_parser.h"
 
 static L1SignalingData* g_l1_signaling_data = NULL;
@@ -199,7 +200,7 @@ void parse_l1_field_line(const char* line, L1SignalingData* data) {
     // Handle BSID lines
     if (sscanf(line, "L1D BSID: %15s", field_value) == 1) {
         if (strcmp(field_value, "Not") != 0) { // Skip "Not set"
-            strncpy(data->l1_bsid, field_value, sizeof(data->l1_bsid) - 1);
+            copy_str(data->l1_bsid, sizeof(data->l1_bsid), field_value);
         }
         return;
     }
@@ -235,77 +236,77 @@ void parse_l1_field_line(const char* line, L1SignalingData* data) {
     if (sscanf(line, "%63[^:]: %255[^\r\n]", field_name, field_value) == 2) {
         // Map field names to struct members
         if (strcmp(field_name, "L1B_version") == 0) {
-            strncpy(data->l1b_version, field_value, sizeof(data->l1b_version) - 1);
+            copy_str(data->l1b_version, sizeof(data->l1b_version), field_value);
         } else if (strcmp(field_name, "L1B_mimo_scattered_pilot_encoding") == 0) {
-            strncpy(data->l1b_mimo_pilot_encoding, field_value, sizeof(data->l1b_mimo_pilot_encoding) - 1);
+            copy_str(data->l1b_mimo_pilot_encoding, sizeof(data->l1b_mimo_pilot_encoding), field_value);
         } else if (strcmp(field_name, "L1B_lls_flag") == 0) {
-            strncpy(data->l1b_lls_flag, field_value, sizeof(data->l1b_lls_flag) - 1);
+            copy_str(data->l1b_lls_flag, sizeof(data->l1b_lls_flag), field_value);
         } else if (strcmp(field_name, "L1B_time_info_flag") == 0) {
-            strncpy(data->l1b_time_info_flag, field_value, sizeof(data->l1b_time_info_flag) - 1);
+            copy_str(data->l1b_time_info_flag, sizeof(data->l1b_time_info_flag), field_value);
         } else if (strcmp(field_name, "L1B_return_channel_flag") == 0) {
-            strncpy(data->l1b_return_channel_flag, field_value, sizeof(data->l1b_return_channel_flag) - 1);
+            copy_str(data->l1b_return_channel_flag, sizeof(data->l1b_return_channel_flag), field_value);
         } else if (strcmp(field_name, "L1B_papr_reduction") == 0) {
-            strncpy(data->l1b_papr_reduction, field_value, sizeof(data->l1b_papr_reduction) - 1);
+            copy_str(data->l1b_papr_reduction, sizeof(data->l1b_papr_reduction), field_value);
         } else if (strcmp(field_name, "L1B_frame_length_mode") == 0) {
-            strncpy(data->l1b_frame_length_mode, field_value, sizeof(data->l1b_frame_length_mode) - 1);
+            copy_str(data->l1b_frame_length_mode, sizeof(data->l1b_frame_length_mode), field_value);
         } else if (strcmp(field_name, "L1B_time_offset") == 0) {
-            strncpy(data->l1b_time_offset, field_value, sizeof(data->l1b_time_offset) - 1);
+            copy_str(data->l1b_time_offset, sizeof(data->l1b_time_offset), field_value);
         } else if (strcmp(field_name, "L1B_additional_samples") == 0) {
-            strncpy(data->l1b_additional_samples, field_value, sizeof(data->l1b_additional_samples) - 1);
+            copy_str(data->l1b_additional_samples, sizeof(data->l1b_additional_samples), field_value);
         } else if (strcmp(field_name, "L1B_num_subframes") == 0) {
-            strncpy(data->l1b_num_subframes, field_value, sizeof(data->l1b_num_subframes) - 1);
+            copy_str(data->l1b_num_subframes, sizeof(data->l1b_num_subframes), field_value);
         } else if (strcmp(field_name, "L1B_preamble_num_symbols") == 0) {
-            strncpy(data->l1b_preamble_num_symbols, field_value, sizeof(data->l1b_preamble_num_symbols) - 1);
+            copy_str(data->l1b_preamble_num_symbols, sizeof(data->l1b_preamble_num_symbols), field_value);
         } else if (strcmp(field_name, "L1B_preamble_reduced_carriers") == 0) {
-            strncpy(data->l1b_preamble_reduced_carriers, field_value, sizeof(data->l1b_preamble_reduced_carriers) - 1);
+            copy_str(data->l1b_preamble_reduced_carriers, sizeof(data->l1b_preamble_reduced_carriers), field_value);
         } else if (strcmp(field_name, "L1B_L1_Detail_content_tag") == 0) {
-            strncpy(data->l1b_l1_detail_content_tag, field_value, sizeof(data->l1b_l1_detail_content_tag) - 1);
+            copy_str(data->l1b_l1_detail_content_tag, sizeof(data->l1b_l1_detail_content_tag), field_value);
         } else if (strcmp(field_name, "L1B_L1_Detail_size_bytes") == 0) {
-            strncpy(data->l1b_l1_detail_size_bytes, field_value, sizeof(data->l1b_l1_detail_size_bytes) - 1);
+            copy_str(data->l1b_l1_detail_size_bytes, sizeof(data->l1b_l1_detail_size_bytes), field_value);
         } else if (strcmp(field_name, "L1B_L1_Detail_fec_type") == 0) {
-            strncpy(data->l1b_l1_detail_fec_type, field_value, sizeof(data->l1b_l1_detail_fec_type) - 1);
+            copy_str(data->l1b_l1_detail_fec_type, sizeof(data->l1b_l1_detail_fec_type), field_value);
         } else if (strcmp(field_name, "L1B_L1_additional_parity_mode") == 0) {
-            strncpy(data->l1b_l1_additional_parity_mode, field_value, sizeof(data->l1b_l1_additional_parity_mode) - 1);
+            copy_str(data->l1b_l1_additional_parity_mode, sizeof(data->l1b_l1_additional_parity_mode), field_value);
         } else if (strcmp(field_name, "L1B_L1_Detail_total_cells") == 0) {
-            strncpy(data->l1b_l1_detail_total_cells, field_value, sizeof(data->l1b_l1_detail_total_cells) - 1);
+            copy_str(data->l1b_l1_detail_total_cells, sizeof(data->l1b_l1_detail_total_cells), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_mimo") == 0) {
-            strncpy(data->l1b_first_sub_mimo, field_value, sizeof(data->l1b_first_sub_mimo) - 1);
+            copy_str(data->l1b_first_sub_mimo, sizeof(data->l1b_first_sub_mimo), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_miso") == 0) {
-            strncpy(data->l1b_first_sub_miso, field_value, sizeof(data->l1b_first_sub_miso) - 1);
+            copy_str(data->l1b_first_sub_miso, sizeof(data->l1b_first_sub_miso), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_fft_size") == 0) {
-            strncpy(data->l1b_first_sub_fft_size, field_value, sizeof(data->l1b_first_sub_fft_size) - 1);
+            copy_str(data->l1b_first_sub_fft_size, sizeof(data->l1b_first_sub_fft_size), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_reduced_carriers") == 0) {
-            strncpy(data->l1b_first_sub_reduced_carriers, field_value, sizeof(data->l1b_first_sub_reduced_carriers) - 1);
+            copy_str(data->l1b_first_sub_reduced_carriers, sizeof(data->l1b_first_sub_reduced_carriers), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_guard_interval") == 0) {
-            strncpy(data->l1b_first_sub_guard_interval, field_value, sizeof(data->l1b_first_sub_guard_interval) - 1);
+            copy_str(data->l1b_first_sub_guard_interval, sizeof(data->l1b_first_sub_guard_interval), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_num_ofdm_symbols") == 0) {
-            strncpy(data->l1b_first_sub_num_ofdm_symbols, field_value, sizeof(data->l1b_first_sub_num_ofdm_symbols) - 1);
+            copy_str(data->l1b_first_sub_num_ofdm_symbols, sizeof(data->l1b_first_sub_num_ofdm_symbols), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_scattered_pilot_pattern") == 0) {
-            strncpy(data->l1b_first_sub_scattered_pilot_pattern, field_value, sizeof(data->l1b_first_sub_scattered_pilot_pattern) - 1);
+            copy_str(data->l1b_first_sub_scattered_pilot_pattern, sizeof(data->l1b_first_sub_scattered_pilot_pattern), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_scattered_pilot_boost") == 0) {
-            strncpy(data->l1b_first_sub_scattered_pilot_boost, field_value, sizeof(data->l1b_first_sub_scattered_pilot_boost) - 1);
+            copy_str(data->l1b_first_sub_scattered_pilot_boost, sizeof(data->l1b_first_sub_scattered_pilot_boost), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_sbs_first") == 0) {
-            strncpy(data->l1b_first_sub_sbs_first, field_value, sizeof(data->l1b_first_sub_sbs_first) - 1);
+            copy_str(data->l1b_first_sub_sbs_first, sizeof(data->l1b_first_sub_sbs_first), field_value);
         } else if (strcmp(field_name, "L1B_first_sub_sbs_last") == 0) {
-            strncpy(data->l1b_first_sub_sbs_last, field_value, sizeof(data->l1b_first_sub_sbs_last) - 1);
+            copy_str(data->l1b_first_sub_sbs_last, sizeof(data->l1b_first_sub_sbs_last), field_value);
         } else if (strcmp(field_name, "L1B_crc") == 0) {
-            strncpy(data->l1b_crc, field_value, sizeof(data->l1b_crc) - 1);
+            copy_str(data->l1b_crc, sizeof(data->l1b_crc), field_value);
         }
         // L1Detail fields
         else if (strcmp(field_name, "L1D_version") == 0) {
-            strncpy(data->l1d_version, field_value, sizeof(data->l1d_version) - 1);
+            copy_str(data->l1d_version, sizeof(data->l1d_version), field_value);
         } else if (strcmp(field_name, "L1D_num_rf") == 0) {
-            strncpy(data->l1d_num_rf, field_value, sizeof(data->l1d_num_rf) - 1);
+            copy_str(data->l1d_num_rf, sizeof(data->l1d_num_rf), field_value);
         } else if (strcmp(field_name, "L1D_time_sec") == 0) {
-            strncpy(data->l1d_time_sec, field_value, sizeof(data->l1d_time_sec) - 1);
+            copy_str(data->l1d_time_sec, sizeof(data->l1d_time_sec), field_value);
         } else if (strcmp(field_name, "L1D_time_msec") == 0) {
-            strncpy(data->l1d_time_msec, field_value, sizeof(data->l1d_time_msec) - 1);
+            copy_str(data->l1d_time_msec, sizeof(data->l1d_time_msec), field_value);
         } else if (strcmp(field_name, "L1D_time_usec") == 0) {
-            strncpy(data->l1d_time_usec, field_value, sizeof(data->l1d_time_usec) - 1);
+            copy_str(data->l1d_time_usec, sizeof(data->l1d_time_usec), field_value);
         } else if (strcmp(field_name, "L1D_time_nsec") == 0) {
-            strncpy(data->l1d_time_nsec, field_value, sizeof(data->l1d_time_nsec) - 1);
+            copy_str(data->l1d_time_nsec, sizeof(data->l1d_time_nsec), field_value);
         } else if (strcmp(field_name, "L1D_crc") == 0) {
-            strncpy(data->l1d_crc, field_value, sizeof(data->l1d_crc) - 1);
+            copy_str(data->l1d_crc, sizeof(data->l1d_crc), field_value);
         }
     }
 }
@@ -873,7 +874,7 @@ EnhancedL1SignalingData* parse_enhanced_l1_signaling_file(const char* txt_filena
             EnhancedPlpInfo* plp = NULL;
             if (strstr(next_line, "Required SNR:")) {
                 plp = parse_plp_with_snr(line, next_line);
-                fgets(next_line, sizeof(next_line), f);
+                if (!fgets(next_line, sizeof(next_line), f)) { /* end of file: nothing to skip */ }
             } else {
                 plp = parse_simple_plp_line(line);
                 if (plp) compute_snr_values(plp);

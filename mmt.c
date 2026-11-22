@@ -28,6 +28,7 @@
 
 #include "mmt.h"
 #include "debug_log.h"
+#include "utility.h"
 
 #if DIRECT_PARSING
 #include "direct_parsers.h"
@@ -2714,14 +2715,14 @@ void parse_vspd_descriptor(const uint8_t* data, uint16_t length,
                     svc_desc->vspd->vertical_size = vertical_size;
                     svc_desc->vspd->aspect_ratio = 0;
                     svc_desc->vspd->frame_rate_code = frame_rate_code;
-                    strncpy(svc_desc->vspd->frame_rate, frame_rate_str, sizeof(svc_desc->vspd->frame_rate) - 1);
+                    copy_str(svc_desc->vspd->frame_rate, sizeof(svc_desc->vspd->frame_rate), frame_rate_str);
                     svc_desc->vspd->frame_rate[sizeof(svc_desc->vspd->frame_rate) - 1] = '\0';
                     svc_desc->vspd->color_depth = bit_depth;
                     svc_desc->vspd->chroma_format = chroma_format;
                     svc_desc->vspd->hdr_info = 0;
                     // Copy profile/tier/level data from temp_vspd
                     svc_desc->vspd->profile_idc = temp_vspd.profile_idc;
-                    strncpy(svc_desc->vspd->profile_name, temp_vspd.profile_name, sizeof(svc_desc->vspd->profile_name) - 1);
+                    copy_str(svc_desc->vspd->profile_name, sizeof(svc_desc->vspd->profile_name), temp_vspd.profile_name);
                     svc_desc->vspd->level_idc = temp_vspd.level_idc;
                     svc_desc->vspd->level_value = temp_vspd.level_value;
                     svc_desc->vspd->tier_flag = temp_vspd.tier_flag;
@@ -3412,7 +3413,7 @@ void parse_aspd_descriptor(const uint8_t* data, uint16_t length,
                     // Sample rate is typically 48kHz for ATSC 3.0
                     svc_desc->aspd->sample_rate = 48000;
                     
-                    strncpy(svc_desc->aspd->language, first_language, sizeof(svc_desc->aspd->language) - 1);
+                    copy_str(svc_desc->aspd->language, sizeof(svc_desc->aspd->language), first_language);
                     svc_desc->aspd->language[sizeof(svc_desc->aspd->language) - 1] = '\0';
                     svc_desc->aspd->num_presentations = num_presentations;
                     DBG_PRINTF("DEBUG: ATSC3 ASPD stored successfully for %s:%s (codec: %s, %u channels, lang: %s)\n", 
@@ -3722,7 +3723,7 @@ void parse_cad_descriptor(const uint8_t* data, uint16_t length,
                 CadEntry* entry = (CadEntry*)malloc(sizeof(CadEntry));
                 if (entry) {
                     memset(entry, 0, sizeof(CadEntry));
-                    strncpy(entry->language, language, sizeof(entry->language) - 1);
+                    copy_str(entry->language, sizeof(entry->language), language);
                     entry->language[sizeof(entry->language) - 1] = '\0';
                     entry->easy_reader = easy_reader;
                     entry->wide_aspect_ratio = (aspect_ratio == 0); // 16:9

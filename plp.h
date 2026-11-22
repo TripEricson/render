@@ -68,7 +68,7 @@ typedef struct L1SignalingData {
     char l1b_lls_flag[16];
     char l1b_time_info_flag[16];
     char l1b_return_channel_flag[8];
-    char l1b_papr_reduction[16];
+    char l1b_papr_reduction[32];
     char l1b_frame_length_mode[32];
     char l1b_time_offset[16];
     char l1b_additional_samples[16];
@@ -113,7 +113,7 @@ typedef struct EnhancedL1SignalingData {
     char l1b_lls_flag[16];
     char l1b_time_info_flag[16];
     char l1b_return_channel_flag[8];
-    char l1b_papr_reduction[16];
+    char l1b_papr_reduction[32];
     char l1b_frame_length_mode[32];
     char l1b_time_offset[16];
     char l1b_additional_samples[16];

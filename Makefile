@@ -2,7 +2,7 @@
 
 # Compiler and Flags
 CC = gcc
-CFLAGS = -Wall -g -Ilibhdhomerun $(shell pkg-config --cflags libxml-2.0 libavcodec libavutil)
+CFLAGS = -Wall -g -O2 -Ilibhdhomerun $(shell pkg-config --cflags libxml-2.0 libavcodec libavutil)
 LDFLAGS = $(shell pkg-config --libs libxml-2.0 libavcodec libavutil) -lpcap -lz -lssl -lcrypto -lhdhomerun -lcurl -lm
 
 # Source files

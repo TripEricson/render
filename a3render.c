@@ -4929,18 +4929,18 @@ void store_slt_destinations(SltData* slt_data) {
                 
                 g_service_dests[g_service_dest_count].ip_addr = dest_ip;
                 g_service_dests[g_service_dest_count].port = dest_port;
-                strncpy(g_service_dests[g_service_dest_count].destinationIpStr, dst, sizeof(g_service_dests[0].destinationIpStr) - 1);
+                copy_str(g_service_dests[g_service_dest_count].destinationIpStr, sizeof(g_service_dests[0].destinationIpStr), dst);
                 g_service_dests[g_service_dest_count].destinationIpStr[sizeof(g_service_dests[0].destinationIpStr) - 1] = '\0';
-                strncpy(g_service_dests[g_service_dest_count].destinationPortStr, port, sizeof(g_service_dests[0].destinationPortStr) - 1);
+                copy_str(g_service_dests[g_service_dest_count].destinationPortStr, sizeof(g_service_dests[0].destinationPortStr), port);
                 g_service_dests[g_service_dest_count].destinationPortStr[sizeof(g_service_dests[0].destinationPortStr) - 1] = '\0';
-                strncpy(g_service_dests[g_service_dest_count].protocol, proto, sizeof(g_service_dests[0].protocol) - 1);
+                copy_str(g_service_dests[g_service_dest_count].protocol, sizeof(g_service_dests[0].protocol), proto);
                 g_service_dests[g_service_dest_count].protocol[sizeof(g_service_dests[0].protocol) - 1] = '\0';
                 g_service_dests[g_service_dest_count].mmtSignalingPacketId = atoi(pktid);
                 DBG_PRINTF("DEBUG: Configured MMT service %s:%s with signaling PacketID=%u\n",
                        dst, port,
                        g_service_dests[g_service_dest_count].mmtSignalingPacketId);
                 
-                strncpy(g_service_dests[g_service_dest_count].serviceCategory, cat, sizeof(g_service_dests[0].serviceCategory) - 1);
+                copy_str(g_service_dests[g_service_dest_count].serviceCategory, sizeof(g_service_dests[0].serviceCategory), cat);
                 g_service_dests[g_service_dest_count].serviceCategory[sizeof(g_service_dests[0].serviceCategory) - 1] = '\0';
                 g_service_dests[g_service_dest_count].isEsgService = (strcmp(cat, "4") == 0) ? 1 : 0;
                 
@@ -5539,7 +5539,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                         strncpy(rep->codecs, (char*)prop, sizeof(rep->codecs)-1); 
                         xmlFree(prop); 
                     } else if(strlen(as_codecs) > 0) {
-                        strncpy(rep->codecs, as_codecs, sizeof(rep->codecs)-1);
+                        copy_str(rep->codecs, sizeof(rep->codecs), as_codecs);
                     }
                     
                     prop = xmlGetProp(rep_node, (const xmlChar *)"bandwidth");
@@ -5550,7 +5550,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                         strncpy(rep->width, (char*)prop, sizeof(rep->width)-1); 
                         xmlFree(prop); 
                     } else if(strlen(as_width) > 0) {
-                        strncpy(rep->width, as_width, sizeof(rep->width)-1);
+                        copy_str(rep->width, sizeof(rep->width), as_width);
                     }
                     
                     prop = xmlGetProp(rep_node, (const xmlChar *)"height");
@@ -5558,7 +5558,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                         strncpy(rep->height, (char*)prop, sizeof(rep->height)-1); 
                         xmlFree(prop); 
                     } else if(strlen(as_height) > 0) {
-                        strncpy(rep->height, as_height, sizeof(rep->height)-1);
+                        copy_str(rep->height, sizeof(rep->height), as_height);
                     }
                     
                     prop = xmlGetProp(rep_node, (const xmlChar *)"frameRate");
@@ -5566,7 +5566,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                         strncpy(rep->frameRate, (char*)prop, sizeof(rep->frameRate)-1); 
                         xmlFree(prop); 
                     } else if(strlen(as_frameRate) > 0) {
-                        strncpy(rep->frameRate, as_frameRate, sizeof(rep->frameRate)-1);
+                        copy_str(rep->frameRate, sizeof(rep->frameRate), as_frameRate);
                     }
                     
                     prop = xmlGetProp(rep_node, (const xmlChar *)"audioSamplingRate");
@@ -5574,7 +5574,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                         strncpy(rep->audioSamplingRate, (char*)prop, sizeof(rep->audioSamplingRate)-1); 
                         xmlFree(prop); 
                     } else if(strlen(as_audioSamplingRate) > 0) {
-                        strncpy(rep->audioSamplingRate, as_audioSamplingRate, sizeof(rep->audioSamplingRate)-1);
+                        copy_str(rep->audioSamplingRate, sizeof(rep->audioSamplingRate), as_audioSamplingRate);
                     }
                     
                     prop = xmlGetProp(rep_node, (const xmlChar *)"sar");
@@ -7563,7 +7563,7 @@ void generate_data_usage_chart(FILE *f) {
         // then the range over fixed windows
         fprintf(f, "  <td style='font-size:small;white-space:nowrap;'>%s", bandwidth_str);
         if (rr.valid) {
-            char range_str[96];
+            char range_str[128];
             format_rate_range(&rr, range_str, sizeof(range_str));
             fprintf(f, "<br><span style='color:#888;font-size:x-small;'>%s</span>", range_str);
         }
@@ -7607,11 +7607,11 @@ void generate_data_usage_chart(FILE *f) {
         }
     }
     
-    char overall_range_str[112] = "";
+    char overall_range_str[136] = "";
     {
         RateRange tr = rate_range(g_total_rate_bins, g_total_rate_bin_count, rate_full_windows());
         if (tr.valid && strcmp(overall_bitrate_str, "N/A") != 0) {
-            char rs[96];
+            char rs[128];
             format_rate_range(&tr, rs, sizeof(rs));
             snprintf(overall_range_str, sizeof(overall_range_str), " (%s)", rs);
         }
@@ -7750,7 +7750,7 @@ void generate_data_usage_chart(FILE *f) {
                         snprintf(plp_rate, sizeof(plp_rate), ", %s", avg);
                         RateRange pr = rate_range(plp_bins[p], plp_windows, plp_windows);
                         if (pr.valid && plp_bins[p]) {
-                            char rs[96];
+                            char rs[128];
                             format_rate_range(&pr, rs, sizeof(rs));
                             size_t l = strlen(plp_rate);
                             snprintf(plp_rate + l, sizeof(plp_rate) - l, ", %s", rs);
@@ -8440,7 +8440,7 @@ void generate_keydata_section(FILE *f) {
         if (g_lls_tables[i].type == TABLE_TYPE_SLT) {
             SltData* slt_data = (SltData*)g_lls_tables[i].parsed_data;
             if (strlen(slt_data->bsid) > 0) {
-                strncpy(bsid, slt_data->bsid, sizeof(bsid) - 1);
+                copy_str(bsid, sizeof(bsid), slt_data->bsid);
                 bsid[sizeof(bsid) - 1] = '\0';
                 break;
             }
@@ -8720,7 +8720,7 @@ void generate_html_report(const char* filename) {
         if (g_lls_tables[i].type == TABLE_TYPE_SLT) {
             SltData* slt_data = (SltData*)g_lls_tables[i].parsed_data;
             if (slt_data && strlen(slt_data->bsid) > 0) {
-                strncpy(slt_bsid_for_compare, slt_data->bsid, sizeof(slt_bsid_for_compare) - 1);
+                copy_str(slt_bsid_for_compare, sizeof(slt_bsid_for_compare), slt_data->bsid);
                 slt_bsid_for_compare[sizeof(slt_bsid_for_compare) - 1] = '\0';
                 break;
             }
@@ -8820,7 +8820,7 @@ void generate_html_report(const char* filename) {
                             while (slt_service) {
                                 if (strcmp(slt_service->slsDestinationIpAddress, multicast->dest_ip_str) == 0 &&
                                     strcmp(slt_service->slsDestinationUdpPort, multicast->dest_port_str) == 0) {
-                                    strncpy(service_id_str, slt_service->serviceId, sizeof(service_id_str) - 1);
+                                    copy_str(service_id_str, sizeof(service_id_str), slt_service->serviceId);
                                     service_id_str[sizeof(service_id_str) - 1] = '\0';
                                     strncpy(service_name_str, slt_service->shortServiceName, sizeof(service_name_str) - 1);
                                     service_name_str[sizeof(service_name_str) - 1] = '\0';
@@ -8917,7 +8917,7 @@ void generate_html_report(const char* filename) {
             if (g_lls_tables[i].type == TABLE_TYPE_SLT) {
                 SltData* slt_data = (SltData*)g_lls_tables[i].parsed_data;
                 if (strlen(slt_data->bsid) > 0) {
-                    strncpy(slt_bsid, slt_data->bsid, sizeof(slt_bsid) - 1);
+                    copy_str(slt_bsid, sizeof(slt_bsid), slt_data->bsid);
                     slt_bsid[sizeof(slt_bsid) - 1] = '\0';
                     break;
                 }
