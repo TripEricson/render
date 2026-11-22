@@ -2241,7 +2241,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     if (g_link_type == DLT_EN10MB && pkthdr->caplen >= 14 + 7 &&
         packet[12] == 0x88 && packet[13] == 0xB5) {
         // ALP signaling packet (e.g. the LMT) carried as is in an IEEE local
-        // experimental EtherType frame, as dbgmerge writes them
+        // experimental EtherType frame (a pcap made from ALP or debug captures)
         const u_char* alp = packet + 14;
         int L = ((alp[0] & 7) << 8) | alp[1];
         if ((alp[0] >> 5) == 4 && (alp[0] & 0x18) == 0 && alp[2] == 0x01 &&
@@ -10479,8 +10479,7 @@ void generate_html_report(const char* filename) {
                     (g_original_input_type == INPUT_TYPE_DEBUG && g_debug_l1_timed) ?
                     "When the first packet was sent, by the transmitter's L1 time (GPS-locked), which the HDHomeRun "
                     "records for every frame in a debug capture." :
-                    "When the first packet was captured, by the clock of the device or program that made the capture "
-                    "(for a merged capture from dbgmerge, the transmitter's L1 time).");
+                    "When the first packet was captured, by the clock of the device or program that made the capture.");
                 fprintf(f, "</td><td>%s</td></tr>\n", start_str);
             }
             const char* dur_info = g_duration_from_segments ?
