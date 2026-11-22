@@ -1445,6 +1445,64 @@ int main(int argc, char *argv[]) {
     return 0;
 }
 
+/* Index of g_data_usage by (IP, port, TSI/packet id): record_data_usage runs for
+ * every packet and searched the whole list each time. Entries are only ever
+ * appended here during processing; every hit is checked against the entry, and
+ * the index is rebuilt if the list changed under it, so the entry found is
+ * always the one the linear search would find. */
+#define USAGE_INDEX_SIZE 4096                 /* power of two, > 2 * MAX_DATA_STREAMS */
+static int g_usage_index[USAGE_INDEX_SIZE];   /* entry index + 1; 0 = empty */
+static int g_usage_indexed = 0;               /* entries the index covers */
+
+static uint32_t usage_hash(const char* ip, const char* port, uint32_t id) {
+    uint32_t h = 2166136261u;
+    for (const char* c = ip; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    h = (h ^ ':') * 16777619u;
+    for (const char* c = port; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    h ^= id * 2654435761u;
+    return h ^ (h >> 15);
+}
+
+static int usage_matches(int i, const char* ip, const char* port, uint32_t id) {
+    return strcmp(g_data_usage[i].destinationIp, ip) == 0 &&
+           strcmp(g_data_usage[i].destinationPort, port) == 0 &&
+           g_data_usage[i].tsi_or_packet_id == id;
+}
+
+static void usage_index_add(int i) {
+    uint32_t h = usage_hash(g_data_usage[i].destinationIp, g_data_usage[i].destinationPort,
+                            g_data_usage[i].tsi_or_packet_id) & (USAGE_INDEX_SIZE - 1);
+    while (g_usage_index[h]) {
+        if (usage_matches(g_usage_index[h] - 1, g_data_usage[i].destinationIp,
+                          g_data_usage[i].destinationPort, g_data_usage[i].tsi_or_packet_id))
+            return;                                   /* keep the first one */
+        h = (h + 1) & (USAGE_INDEX_SIZE - 1);
+    }
+    g_usage_index[h] = i + 1;
+}
+
+static void usage_index_rebuild(void) {
+    memset(g_usage_index, 0, sizeof(g_usage_index));
+    for (int i = 0; i < g_data_usage_count; i++) usage_index_add(i);
+    g_usage_indexed = g_data_usage_count;
+}
+
+/* the first entry matching, as the linear search found it, or NULL */
+static DataUsageEntry* usage_find(const char* ip, const char* port, uint32_t id) {
+    if (g_usage_indexed != g_data_usage_count) usage_index_rebuild();
+    uint32_t h = usage_hash(ip, port, id) & (USAGE_INDEX_SIZE - 1);
+    while (g_usage_index[h]) {
+        int i = g_usage_index[h] - 1;
+        if (i >= g_data_usage_count) { usage_index_rebuild(); return usage_find(ip, port, id); }
+        if (usage_matches(i, ip, port, id)) return &g_data_usage[i];
+        h = (h + 1) & (USAGE_INDEX_SIZE - 1);
+    }
+    /* not indexed: make sure (the list may have been changed in place elsewhere) */
+    for (int i = 0; i < g_data_usage_count; i++)
+        if (usage_matches(i, ip, port, id)) { usage_index_rebuild(); return &g_data_usage[i]; }
+    return NULL;
+}
+
 void record_data_usage(const char* dest_ip, const char* dest_port, uint32_t tsi_or_packet_id, 
                       uint32_t packet_bytes, const char* description, const struct timeval* timestamp,
                       const uint8_t* payload, int payload_len) {
@@ -1457,15 +1515,7 @@ void record_data_usage(const char* dest_ip, const char* dest_port, uint32_t tsi_
     }
     
     // Find existing entry or create new one
-    DataUsageEntry* entry = NULL;
-    for (int i = 0; i < g_data_usage_count; i++) {
-        if (strcmp(g_data_usage[i].destinationIp, dest_ip) == 0 &&
-            strcmp(g_data_usage[i].destinationPort, dest_port) == 0 &&
-            g_data_usage[i].tsi_or_packet_id == tsi_or_packet_id) {
-            entry = &g_data_usage[i];
-            break;
-        }
-    }
+    DataUsageEntry* entry = usage_find(dest_ip, dest_port, tsi_or_packet_id);
     
     if (!entry && g_data_usage_count < MAX_DATA_STREAMS) {
         entry = &g_data_usage[g_data_usage_count];
@@ -1523,6 +1573,7 @@ void record_data_usage(const char* dest_ip, const char* dest_port, uint32_t tsi_
         }
         
         g_data_usage_count++;
+        if (g_usage_indexed == g_data_usage_count - 1) { usage_index_add(g_data_usage_count - 1); g_usage_indexed = g_data_usage_count; }
     }
     
     if (entry) {
@@ -1543,7 +1594,24 @@ void record_data_usage(const char* dest_ip, const char* dest_port, uint32_t tsi_
         
         // Also try to capture sample for UDS streams (standalone UDS and inside UDST)
         if (payload && payload_len > 0) {
-            for (int i = 0; i < g_lls_table_count; i++) {
+            /* The UDS/UDST tables, in table order: this runs for every packet, and
+             * scanning every stored table each time was a large share of the run.
+             * Tables are only appended while packets are processed; the list is
+             * extended as they are, and rebuilt if the table list ever shrinks or
+             * an entry's type no longer matches. */
+            static int uds_idx[MAX_TABLES];
+            static int n_uds = 0, uds_scanned = 0;
+            int stale = (g_lls_table_count < uds_scanned);
+            for (int k = 0; k < n_uds && !stale; k++)
+                if (uds_idx[k] >= g_lls_table_count ||
+                    (g_lls_tables[uds_idx[k]].type != TABLE_TYPE_UDS && g_lls_tables[uds_idx[k]].type != TABLE_TYPE_UDST))
+                    stale = 1;
+            if (stale) { n_uds = 0; uds_scanned = 0; }
+            for (; uds_scanned < g_lls_table_count; uds_scanned++)
+                if (g_lls_tables[uds_scanned].type == TABLE_TYPE_UDS || g_lls_tables[uds_scanned].type == TABLE_TYPE_UDST)
+                    uds_idx[n_uds++] = uds_scanned;
+            for (int k = 0; k < n_uds; k++) {
+                int i = uds_idx[k];
                 // Check standalone UDS tables
                 if (g_lls_tables[i].type == TABLE_TYPE_UDS) {
                     UdsData* uds = (UdsData*)g_lls_tables[i].parsed_data;
@@ -3230,6 +3298,87 @@ int normalize_xml_content(const char* xml_content, char* normalized_buffer, size
  * @param content2 Second XML document
  * @return 1 if functionally equivalent, 0 if different
  */
+/* Per-document results of the steps is_functionally_equivalent takes, each
+ * computed once per document the first time a comparison needs it. The pairwise
+ * duplicate removal compares every pair of tables, and re-normalizing both
+ * documents for every pair was most of RENDER's run time. */
+typedef struct {
+    const char* key;             /* the document (a table's content_id) */
+    int have_decl; char* decl;   /* normalize_xml_declaration() result (NULL on failure) */
+    int have_type; char doc_type[64];
+    int have_norm; int norm_ok; char* norm;   /* normalize_xml_content() result */
+} NormCacheEntry;
+
+static NormCacheEntry* g_norm_cache = NULL;
+static size_t g_norm_cache_size = 0;          /* power of two; 0 = no cache */
+
+static NormCacheEntry* norm_cache_get(const char* content) {
+    if (!g_norm_cache) return NULL;
+    size_t h = (size_t)((uintptr_t)content * 0x9E3779B97F4A7C15ULL >> 16) & (g_norm_cache_size - 1);
+    while (g_norm_cache[h].key && g_norm_cache[h].key != content) h = (h + 1) & (g_norm_cache_size - 1);
+    if (!g_norm_cache[h].key) g_norm_cache[h].key = content;
+    return &g_norm_cache[h];
+}
+
+static void norm_cache_init(int n) {
+    size_t sz = 64;
+    while (sz < (size_t)n * 2 + 64) sz <<= 1;
+    g_norm_cache = calloc(sz, sizeof(NormCacheEntry));
+    g_norm_cache_size = g_norm_cache ? sz : 0;
+}
+
+static void norm_cache_free(void) {
+    for (size_t i = 0; i < g_norm_cache_size; i++) { free(g_norm_cache[i].decl); free(g_norm_cache[i].norm); }
+    free(g_norm_cache);
+    g_norm_cache = NULL; g_norm_cache_size = 0;
+}
+
+/* the XML declaration step; returns a string owned by the cache (or a fresh one
+ * the caller frees when there is no cache: *owned set to 1) */
+static char* equiv_decl(const char* content, int* owned) {
+    NormCacheEntry* e = norm_cache_get(content);
+    *owned = 0;
+    if (!e) { *owned = 1; return normalize_xml_declaration(content); }
+    if (!e->have_decl) { e->decl = normalize_xml_declaration(content); e->have_decl = 1; }
+    return e->decl;
+}
+
+/* root element name, as is_functionally_equivalent always extracted it */
+static void root_type_uncached(const char* content, char* doc_type, size_t cap) {
+    doc_type[0] = '\0';
+    const char* start1 = strchr(content, '<');
+    if (!start1) return;
+    if (strncmp(start1, "<?xml", 5) == 0) {
+        start1 = strstr(start1, "<") + 1;
+        start1 = strchr(start1, '<');
+    }
+    if (!start1) return;
+    const char* end1 = strpbrk(start1 + 1, " >");
+    if (!end1) return;
+    size_t len1 = end1 - start1 - 1;
+    if (len1 < cap) { strncpy(doc_type, start1 + 1, len1); doc_type[len1] = '\0'; }
+}
+
+static const char* equiv_type(const char* content, char* tmp, size_t cap) {
+    NormCacheEntry* e = norm_cache_get(content);
+    if (!e) { root_type_uncached(content, tmp, cap); return tmp; }
+    if (!e->have_type) { root_type_uncached(content, e->doc_type, sizeof(e->doc_type)); e->have_type = 1; }
+    return e->doc_type;
+}
+
+/* normalize_xml_content() into a 64 KB buffer, as before; NULL if it failed */
+static const char* equiv_norm(const char* content, char* tmp, size_t cap) {
+    NormCacheEntry* e = norm_cache_get(content);
+    if (!e) return normalize_xml_content(content, tmp, cap) == 0 ? tmp : NULL;
+    if (!e->have_norm) {
+        e->norm_ok = (normalize_xml_content(content, tmp, cap) == 0);
+        e->norm = e->norm_ok ? strdup(tmp) : NULL;
+        if (e->norm_ok && !e->norm) e->norm_ok = 0;
+        e->have_norm = 1;
+    }
+    return e->norm_ok ? e->norm : NULL;
+}
+
 int is_functionally_equivalent(const char* content1, const char* content2) {
     if (!content1 || !content2) return 0;
     
@@ -3237,59 +3386,28 @@ int is_functionally_equivalent(const char* content1, const char* content2) {
     if (strcmp(content1, content2) == 0) return 1;
     
     // Normalize XML declarations FIRST
-    char* normalized1 = normalize_xml_declaration(content1);
-    char* normalized2 = normalize_xml_declaration(content2);
+    int own1, own2;
+    char* normalized1 = equiv_decl(content1, &own1);
+    char* normalized2 = equiv_decl(content2, &own2);
     
     if (!normalized1 || !normalized2) {
-        free(normalized1);
-        free(normalized2);
+        if (own1) free(normalized1);
+        if (own2) free(normalized2);
         return 0;
     }
     
     // Check if they match after removing declarations
     int match = (strcmp(normalized1, normalized2) == 0);
     
-    free(normalized1);
-    free(normalized2);
+    if (own1) free(normalized1);
+    if (own2) free(normalized2);
     
     if (match) return 1;
     
-    // Check if both are same document type
-    char doc_type1[64] = "";
-    char doc_type2[64] = "";
-    
-    // Extract root element names
-    const char* start1 = strchr(content1, '<');
-    const char* start2 = strchr(content2, '<');
-    
-    if (start1 && start2) {
-        // Skip XML declaration if present
-        if (strncmp(start1, "<?xml", 5) == 0) {
-            start1 = strstr(start1, "<") + 1;
-            start1 = strchr(start1, '<');
-        }
-        if (strncmp(start2, "<?xml", 5) == 0) {
-            start2 = strstr(start2, "<") + 1;
-            start2 = strchr(start2, '<');
-        }
-        
-        if (start1 && start2) {
-            const char* end1 = strpbrk(start1 + 1, " >");
-            const char* end2 = strpbrk(start2 + 1, " >");
-            
-            if (end1 && end2) {
-                size_t len1 = end1 - start1 - 1;
-                size_t len2 = end2 - start2 - 1;
-                
-                if (len1 < sizeof(doc_type1) && len2 < sizeof(doc_type2)) {
-                    strncpy(doc_type1, start1 + 1, len1);
-                    doc_type1[len1] = '\0';
-                    strncpy(doc_type2, start2 + 1, len2);
-                    doc_type2[len2] = '\0';
-                }
-            }
-        }
-    }
+    // Check if both are same document type (root element names)
+    char t1[64], t2[64];
+    const char* doc_type1 = equiv_type(content1, t1, sizeof(t1));
+    const char* doc_type2 = equiv_type(content2, t2, sizeof(t2));
     
     // Only compare documents of the same type
     if (strlen(doc_type1) == 0 || strlen(doc_type2) == 0 || strcmp(doc_type1, doc_type2) != 0) {
@@ -3297,15 +3415,15 @@ int is_functionally_equivalent(const char* content1, const char* content2) {
     }
     
     // Normalize both documents and compare (for timestamp/version differences)
-    char normalized_content1[65536];
-    char normalized_content2[65536];
+    static char normalized_content1[65536];
+    static char normalized_content2[65536];
     
-    if (normalize_xml_content(content1, normalized_content1, sizeof(normalized_content1)) != 0 ||
-        normalize_xml_content(content2, normalized_content2, sizeof(normalized_content2)) != 0) {
-        return 0;
-    }
+    const char* n1 = equiv_norm(content1, normalized_content1, sizeof(normalized_content1));
+    if (!n1) return 0;
+    const char* n2 = equiv_norm(content2, normalized_content2, sizeof(normalized_content2));
+    if (!n2) return 0;
     
-    match = (strcmp(normalized_content1, normalized_content2) == 0);
+    match = (strcmp(n1, n2) == 0);
 
     return match;
 }
@@ -3317,6 +3435,7 @@ void remove_functionally_duplicate_tables() {
     int removed_count = 0;
     
     DBG_PRINTF("Starting enhanced deduplication...\n");
+    norm_cache_init(g_lls_table_count);
     
     for (int i = 0; i < g_lls_table_count; i++) {
         if (!g_lls_tables[i].content_id) continue;
@@ -3459,6 +3578,7 @@ void remove_functionally_duplicate_tables() {
         }
     }
     g_lls_table_count = write_idx;
+    norm_cache_free();
     
     DBG_PRINTF("Deduplication complete: removed %d duplicates, %d tables remaining\n", 
            removed_count, g_lls_table_count);
