@@ -14,7 +14,7 @@
  *****************************************************************************/
 #define _GNU_SOURCE // For memmem
 
-#define RENDER_VERSION "0.4.1"
+#define RENDER_VERSION "0.4.2"
 
 #include <stdio.h>
 #include "debug_log.h"
