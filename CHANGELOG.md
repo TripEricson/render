@@ -8,6 +8,11 @@
   Duration and the bitrates reflect real broadcast time instead of estimates.
 - The LMT is read from the ALP signaling in debug files and shown in the LMT
   section, which also fills in the PLP column of the Service Summary.
+- Without L1 signaling (debug files and pcaps made from them), the PLP table
+  is filled from the LMT: every PLP it lists, including ones the capture
+  didn't take, with Lock showing whether the capture has data for the PLP.
+  The other L1 values are left blank and the L1 BSID is shown as not in the
+  capture.
 - Debug files no longer need -t: without L1 time, the capture length is taken
   from the span of the DASH segments when it can be worked out. -t still
   overrides it.

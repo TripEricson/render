@@ -704,6 +704,71 @@ void process_and_store_route_object(uint32_t toi, const uint8_t* buffer, size_t 
 void store_slt_destinations(SltData* slt_data);
 char* decompress_gzip(const u_char *compressed_data, int len, int *decompressed_size, int* consumed_size);
 void store_unique_table(const char* content, int len, TableType type, void* parsed_data, const char* destIp, const char* destPort, int is_in_smt, int smt_sig_index);
+/* Is there data in the capture for this destination? (LMT port 0: any port) */
+static int capture_has_data_for(const char* ip, const char* port) {
+    for (int i = 0; i < g_data_usage_count; i++) {
+        if (g_data_usage[i].total_bytes == 0) continue;
+        if (strcmp(g_data_usage[i].destinationIp, ip) != 0) continue;
+        if (port && *port && strcmp(port, "0") != 0 && strcmp(g_data_usage[i].destinationPort, port) != 0) continue;
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * PLP table without L1 signaling (debug captures, pcaps made from them): the
+ * PLPs come from the LMT, which lists every PLP carrying IP data, including
+ * ones the capture didn't take. Lock is whether the capture has data for any of
+ * the PLP's multicasts. Nothing else of L1 is known, so those cells are blank.
+ * The LMT doesn't list the LLS, so LLS is only filled in when the capture shows
+ * it: LLS data present and only one PLP locked. Returns 0 if there is no LMT.
+ */
+static int generate_lmt_plp_section(FILE* f) {
+    int ids[64], locked[64], n = 0;
+    for (int t = 0; t < g_lls_table_count; t++) {
+        if (g_lls_tables[t].type != TABLE_TYPE_LMT || !g_lls_tables[t].parsed_data) continue;
+        LmtData* lmt = (LmtData*)g_lls_tables[t].parsed_data;
+        for (LmtService* sv = lmt->services; sv; sv = sv->next) {
+            int k = 0;
+            while (k < n && ids[k] != sv->plp_id) k++;
+            if (k == n) {
+                if (n == 64) continue;
+                ids[n] = sv->plp_id; locked[n] = 0; n++;
+            }
+            for (LmtMulticast* mc = sv->multicasts; mc && !locked[k]; mc = mc->next)
+                if (capture_has_data_for(mc->dest_ip_str, mc->dest_port_str)) locked[k] = 1;
+        }
+    }
+    if (n == 0) return 0;
+    for (int a = 1; a < n; a++)                                    /* by PLP ID */
+        for (int b = a; b > 0 && ids[b] < ids[b - 1]; b--) {
+            int t1 = ids[b]; ids[b] = ids[b - 1]; ids[b - 1] = t1;
+            int t2 = locked[b]; locked[b] = locked[b - 1]; locked[b - 1] = t2;
+        }
+
+    int nlocked = 0, last_locked = -1, lls_seen = 0;
+    for (int k = 0; k < n; k++) if (locked[k]) { nlocked++; last_locked = ids[k]; }
+    for (int i = 0; i < g_data_usage_count; i++)
+        if (g_data_usage[i].is_lls && g_data_usage[i].total_bytes > 0) lls_seen = 1;
+    int lls_plp = (lls_seen && nlocked == 1) ? last_locked : -1;
+
+    fprintf(f, "<details><summary>L1 Information - %d PLP%s (L1 BSID: not in capture)</summary>\n",
+            n, n == 1 ? "" : "s");
+    fprintf(f, "<div class='details-content'>\n");
+    fprintf(f, "<h3>Physical Layer Pipes (PLPs)</h3>\n");
+    fprintf(f, "<table>\n<thead><tr><th>PLP ID</th><th>SFI</th><th>Modulation</th><th>Code Rate</th><th>Layer</th><th>TI Mode</th><th>LLS</th><th>Lock</th><th>Required SNR (dB)</th><th>Bitrate</th></tr></thead>\n<tbody>\n");
+    for (int k = 0; k < n; k++) {
+        fprintf(f, "<tr><td>%d</td><td></td><td></td><td></td><td></td><td></td>", ids[k]);
+        fprintf(f, "<td>%s</td><td>%s</td><td>N/A</td><td>N/A</td></tr>\n",
+                lls_plp < 0 ? "" : (ids[k] == lls_plp ? "Yes" : "No"), locked[k] ? "Yes" : "No");
+    }
+    fprintf(f, "</tbody></table>\n");
+    fprintf(f, "<p><small>The capture has no L1 signaling: the PLPs are the ones the LMT lists, and Lock is "
+               "whether the capture has data for the PLP's multicasts.</small></p>\n");
+    fprintf(f, "</div></details>\n");
+    return 1;
+}
+
 void generate_html_report(const char* filename);
 int is_gzip_complete(const uint8_t* buffer, size_t size);
 int is_xml_complete(const char* buffer, size_t size);
@@ -8733,7 +8798,7 @@ void generate_html_report(const char* filename) {
     } else if (get_l1_signaling_data()) {
         // Add a function to generate basic L1 section or convert the data
         generate_basic_l1_section(f, get_l1_signaling_data(), slt_bsid_for_compare);
-    } else {
+    } else if (!generate_lmt_plp_section(f)) {
         // If no L1 data is available, show the red message similar to CDT
         fprintf(f, "<div class='details-content' style='margin-top: 1em; padding: 10px; border-radius: 5px; background-color: #f8d7da; border: 1px solid #f5c6cb; color: #721c24;'>\n");
         fprintf(f, "<strong>PLP/L1 Information Not Available</strong>\n");
