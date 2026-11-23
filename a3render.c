@@ -753,11 +753,11 @@ static int generate_lmt_plp_section(FILE* f) {
     int lls_plp = (lls_seen && nlocked == 1) ? last_locked : -1;
 
     /* laid out like generate_enhanced_l1_section(): heading, then the table, uncollapsed */
-    fprintf(f, "<h2>Physical Layer Pipes - %d PLP%s (L1 BSID: not in capture)"
-               "<span class='info warn' tabindex='0' role='button' aria-label='Warning about the PLP information' "
+    fprintf(f, "<h2><span class='info warn' tabindex='0' role='button' aria-label='Warning about the PLP information' "
                "onmousedown=\"if(document.activeElement===this){this.blur();event.preventDefault();}\">!"
                "<span class='info-pop'>This capture has no PLP information nor L1 signaling: PLP information shown "
-               "is determined using the LMT data combined with usage information.</span></span></h2>\n",
+               "is determined using the LMT data combined with usage information.</span></span>"
+               "Physical Layer Pipes - %d PLP%s (L1 BSID: not in capture)</h2>\n",
             n, n == 1 ? "" : "s");
     fprintf(f, "<table>\n<thead><tr><th>PLP ID</th><th>SFI</th><th>Modulation</th><th>Code Rate</th><th>Layer</th><th>TI Mode</th><th>LLS</th><th>Lock</th><th>Required SNR</th><th>Bitrate</th></tr></thead>\n<tbody>\n");
     for (int k = 0; k < n; k++) {
@@ -9018,7 +9018,7 @@ void generate_html_report(const char* filename) {
            "text-align: left; white-space: normal; word-break: normal; cursor: auto; }\n"
            ".info:focus .info-pop { display: block; }\n"
            ".info.warn { background: none; color: #212529; font: bold 11px/17px -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; "
-           "width: 18px; height: 16px; border-radius: 0; z-index: 0; vertical-align: 2px; }\n"
+           "width: 18px; height: 16px; border-radius: 0; z-index: 0; vertical-align: 2px; margin: 0 8px 0 0; }\n"
            ".info.warn::before { content: ''; position: absolute; left: 0; top: 0; width: 100%%; height: 100%%; z-index: -1; "
            "background: #f0ad4e; clip-path: polygon(50%% 0, 100%% 100%%, 0 100%%); }\n"
            ".info.warn:hover::before, .info.warn:focus::before { background: #ec971f; }\n"
