@@ -8593,6 +8593,44 @@ const char* determine_app_type(HeldData* held_data) {
     return "Yes";
 }
 
+/* Length of the capture used for the average bitrates in Data Usage, 0 when
+ * the capture has no usable timing (same rule as the usage chart). */
+static double usage_duration_s(void) {
+    if (!g_pcap_timing_valid || g_packet_count < 2) return 0;
+    if (!(g_input_type == INPUT_TYPE_ALP_PCAP || g_input_type == INPUT_TYPE_PCAP ||
+          (g_input_type == INPUT_TYPE_DEBUG && (g_timing_estimated || g_debug_l1_timed)))) return 0;
+    double d = (double)(g_last_packet_time.tv_sec - g_first_packet_time.tv_sec) +
+               (double)(g_last_packet_time.tv_usec - g_first_packet_time.tv_usec) / 1000000.0;
+    return d > 0 ? d : 0;
+}
+
+/* The video stream of a service as the Data Usage chart shows it: the busiest
+ * stream at the service's SLS destination whose type is video. Its minimum,
+ * average and maximum bitrate in bits per second, 0 where not known. */
+static void service_video_rates(const ServiceInfo* svc, double* min_bps, double* avg_bps, double* max_bps) {
+    *min_bps = *avg_bps = *max_bps = 0;
+    DataUsageEntry* best = NULL;
+    for (int i = 0; i < g_data_usage_count; i++) {
+        DataUsageEntry* e = &g_data_usage[i];
+        if (e->is_lls || e->is_signaling || is_junk_entry(e)) continue;
+        if (strcmp(e->destinationIp, svc->slsDestinationIpAddress) != 0 ||
+            strcmp(e->destinationPort, svc->slsDestinationUdpPort) != 0) continue;
+        const char* t = NULL;
+        if (strcmp(e->stream_type, "ROUTE") == 0)
+            t = get_media_type_from_stsid(e->destinationIp, e->destinationPort, e->tsi_or_packet_id);
+        else if (strcmp(e->stream_type, "MMT") == 0)
+            t = get_media_type_from_mpt(e->destinationIp, e->destinationPort, e->tsi_or_packet_id);
+        if (!t || !(strstr(t, "video") || strstr(t, "Video"))) continue;
+        if (!best || e->total_bytes > best->total_bytes) best = e;
+    }
+    if (!best) return;
+    double d = usage_duration_s();
+    if (d <= 0) return;
+    *avg_bps = best->total_bytes * 8.0 / d;
+    RateRange rr = rate_range(best->rate_bins, best->rate_bin_count, rate_full_windows());
+    if (rr.valid) { *min_bps = rr.min_bps; *max_bps = rr.max_bps; }
+}
+
 // Add this function to generate the KEYDATA section
 void generate_keydata_section(FILE *f) {
     // Get current time in the required format
@@ -8687,15 +8725,15 @@ void generate_keydata_section(FILE *f) {
                         strcpy(channel_str, "0.0");
                     }
                     
-                    // Format IP:Port as service identifier
-                    char ip_port[64];
-                    snprintf(ip_port, sizeof(ip_port), "%s:%s", service->slsDestinationIpAddress, service->slsDestinationUdpPort);
-                    
-                    // Start building the program line
-                    fprintf(f, "%s|%s|%s|%s|", 
+                    // Video bitrates: minimum, average and maximum in bits per
+                    // second, from the Data Usage chart
+                    double vmin, vavg, vmax;
+                    service_video_rates(service, &vmin, &vavg, &vmax);
+
+                    // Start building the program line (the Source field is left blank)
+                    fprintf(f, "%s|%s||%s|", 
                            service->serviceId, 
                            channel_str, 
-                           ip_port, 
                            service->shortServiceName);
                     
                     // Video information
@@ -8713,11 +8751,10 @@ void generate_keydata_section(FILE *f) {
                             fprintf(f, "16:9|");  // Default assumption
                         }
                         
-                        // Video bitrates (placeholder zeros for now)
-                        fprintf(f, "0|0|0|");
+                        fprintf(f, "%.0f|%.0f|%.0f|", vmin, vavg, vmax);
                     } else {
                         // No video data available
-                        fprintf(f, "0|0|Unknown|Unknown|Unknown|Unknown|0|0|0|");
+                        fprintf(f, "0|0|Unknown|Unknown|Unknown|Unknown|%.0f|%.0f|%.0f|", vmin, vavg, vmax);
                     }
                     
                     // Audio information  
