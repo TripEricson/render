@@ -8631,6 +8631,13 @@ static void service_video_rates(const ServiceInfo* svc, double* min_bps, double*
     if (rr.valid) { *min_bps = rr.min_bps; *max_bps = rr.max_bps; }
 }
 
+/* The services KEYDATA lists: linear TV (category 1) and audio (2), plus
+ * app-based services (3) that aren't hidden, such as GameLoop or Roxi. */
+static int keydata_lists_service(const ServiceInfo* svc) {
+    int category = atoi(svc->serviceCategory);
+    return category == 1 || category == 2 || (category == 3 && !svc->hidden);
+}
+
 // Add this function to generate the KEYDATA section
 void generate_keydata_section(FILE *f) {
     // Get current time in the required format
@@ -8652,15 +8659,14 @@ void generate_keydata_section(FILE *f) {
         }
     }
     
-    // Count programs in categories 1 and 2
+    // Count the programs KEYDATA lists
     int program_count = 0;
     for (int i = 0; i < g_lls_table_count; i++) {
         if (g_lls_tables[i].type == TABLE_TYPE_SLT) {
             SltData* slt_data = (SltData*)g_lls_tables[i].parsed_data;
             ServiceInfo* service = slt_data->head;
             while(service) {
-                int category = atoi(service->serviceCategory);
-                if (category == 1 || category == 2) {
+                if (keydata_lists_service(service)) {
                     program_count++;
                 }
                 service = service->next;
@@ -8675,14 +8681,13 @@ void generate_keydata_section(FILE *f) {
     fprintf(f, "Time: %s\n", time_str);
     fprintf(f, "Programs: %d\n", program_count);
     
-    // Generate program entries for categories 1 and 2 only
+    // Generate program entries for the services KEYDATA lists
     for (int i = 0; i < g_lls_table_count; i++) {
         if (g_lls_tables[i].type == TABLE_TYPE_SLT) {
             SltData* slt_data = (SltData*)g_lls_tables[i].parsed_data;
             ServiceInfo* service = slt_data->head;
             while(service) {
-                int category = atoi(service->serviceCategory);
-                if (category == 1 || category == 2) {
+                if (keydata_lists_service(service)) {
                     // Find MPD data for this service to get technical details
                     MpdData* service_mpd = NULL;
                     MpdRepresentation* video_rep = NULL;
