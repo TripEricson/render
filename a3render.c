@@ -753,7 +753,11 @@ static int generate_lmt_plp_section(FILE* f) {
     int lls_plp = (lls_seen && nlocked == 1) ? last_locked : -1;
 
     /* laid out like generate_enhanced_l1_section(): heading, then the table, uncollapsed */
-    fprintf(f, "<h2>Physical Layer Pipes - %d PLP%s (L1 BSID: not in capture)</h2>\n",
+    fprintf(f, "<h2>Physical Layer Pipes - %d PLP%s (L1 BSID: not in capture)"
+               "<span class='info warn' tabindex='0' role='button' aria-label='Warning about the PLP information' "
+               "onmousedown=\"if(document.activeElement===this){this.blur();event.preventDefault();}\">!"
+               "<span class='info-pop'>This capture has no PLP information nor L1 signaling: PLP information shown "
+               "is determined using the LMT data combined with usage information.</span></span></h2>\n",
             n, n == 1 ? "" : "s");
     fprintf(f, "<table>\n<thead><tr><th>PLP ID</th><th>SFI</th><th>Modulation</th><th>Code Rate</th><th>Layer</th><th>TI Mode</th><th>LLS</th><th>Lock</th><th>Required SNR</th><th>Bitrate</th></tr></thead>\n<tbody>\n");
     for (int k = 0; k < n; k++) {
@@ -762,8 +766,6 @@ static int generate_lmt_plp_section(FILE* f) {
                 lls_plp < 0 ? "" : (ids[k] == lls_plp ? "Yes" : "No"), locked[k] ? "Yes" : "No");
     }
     fprintf(f, "</tbody></table>\n");
-    fprintf(f, "<p><small>This capture has no L1 signaling: the PLPs are the ones the LMT lists, and Lock is "
-               "whether the capture has data for the PLP's multicasts.</small></p>\n");
     return 1;
 }
 
@@ -9015,6 +9017,12 @@ void generate_html_report(const char* filename) {
            "font: normal 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; "
            "text-align: left; white-space: normal; word-break: normal; cursor: auto; }\n"
            ".info:focus .info-pop { display: block; }\n"
+           ".info.warn { background: none; color: #212529; font: bold 11px/17px -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; "
+           "width: 18px; height: 16px; border-radius: 0; z-index: 0; vertical-align: 2px; }\n"
+           ".info.warn::before { content: ''; position: absolute; left: 0; top: 0; width: 100%%; height: 100%%; z-index: -1; "
+           "background: #f0ad4e; clip-path: polygon(50%% 0, 100%% 100%%, 0 100%%); }\n"
+           ".info.warn:hover::before, .info.warn:focus::before { background: #ec971f; }\n"
+           ".info.warn:focus { z-index: 30; }\n"
            "</style>\n</head>\n<body>\n<div class='container'>\n");
     fprintf(f, "<h1>RENDER - RabbitEars NextGen Data Evaluator Report - v%s</h1>\n", RENDER_VERSION);
     
