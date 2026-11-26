@@ -8598,6 +8598,13 @@ const char* determine_app_type(HeldData* held_data) {
     return "Yes";
 }
 
+/* A service needs an internet connection if the SLT says so, or if its
+ * configuration is Broadband (all components over HTTPS), which A/331 requires
+ * to come with broadbandAccessRequired="true" but stations don't always set. */
+static int service_needs_broadband(const ServiceInfo* svc) {
+    return svc->broadbandAccessRequired || strcasecmp(svc->configuration, "Broadband") == 0;
+}
+
 /* Length of the capture used for the average bitrates in Data Usage, 0 when
  * the capture has no usable timing (same rule as the usage chart). */
 static double usage_duration_s(void) {
@@ -8807,6 +8814,31 @@ void generate_keydata_section(FILE *f) {
             }
         }
     }
+
+    /* ATSC 3.0 details of the same programs, in the same order:
+     * serviceId|channel|category|encrypted|broadband required|protocol|PLPs|hidden|hide in guide|^|
+     * Encrypted follows the SLT's protected flag, as the lock icon does;
+     * broadband required follows the globe icon (broadbandAccessRequired, or
+     * a Broadband configuration). PLPs come from the LMT, blank without one. */
+    fprintf(f, "ATSC3: %d\n", program_count);
+    for (int i = 0; i < g_lls_table_count; i++) {
+        if (g_lls_tables[i].type != TABLE_TYPE_SLT) continue;
+        for (ServiceInfo* service = ((SltData*)g_lls_tables[i].parsed_data)->head; service; service = service->next) {
+            if (!keydata_lists_service(service)) continue;
+            char channel_str[32] = "0.0";      // as in the program lines above
+            if (service->majorChannelNo[0] && service->minorChannelNo[0])
+                snprintf(channel_str, sizeof(channel_str), "%s.%s", service->majorChannelNo, service->minorChannelNo);
+            char plps[64] = "";
+            get_plps_for_service_enhanced(service->slsDestinationIpAddress, service->slsDestinationUdpPort, plps, sizeof(plps));
+            for (char* c = plps; *c; c++) if (*c == '+') *c = ',';
+            const char* proto = strcmp(service->slsProtocol, "1") == 0 ? "ROUTE" :
+                                strcmp(service->slsProtocol, "2") == 0 ? "MMT" : service->slsProtocol;
+            fprintf(f, "%s|%s|%s|%d|%d|%s|%s|%d|%d|^|\n",
+                    service->serviceId, channel_str, service->serviceCategory,
+                    service->protected ? 1 : 0, service_needs_broadband(service) ? 1 : 0,
+                    proto, plps, service->hidden ? 1 : 0, service->hideInGuide ? 1 : 0);
+        }
+    }
     
     fprintf(f, "-->\n");
 }
@@ -8967,13 +8999,6 @@ static void write_value_row(FILE* f, const char* label, const char* info, int wa
     fprintf(f, "<tr><td>");
     write_label_with_info(f, label, info);
     fprintf(f, "</td><td%s>%s</td></tr>\n", warn ? " style='background-color: #fff3cd;'" : "", v);
-}
-
-/* A service needs an internet connection if the SLT says so, or if its
- * configuration is Broadband (all components over HTTPS), which A/331 requires
- * to come with broadbandAccessRequired="true" but stations don't always set. */
-static int service_needs_broadband(const ServiceInfo* svc) {
-    return svc->broadbandAccessRequired || strcasecmp(svc->configuration, "Broadband") == 0;
 }
 
 void generate_html_report(const char* filename) {

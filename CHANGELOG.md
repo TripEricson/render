@@ -48,6 +48,11 @@
   instead of being misread as IPv4.
 
 ### Report
+- KEYDATA gains an `ATSC3:` section after the program lines, one line per
+  program in the same order: `serviceId|channel|category|encrypted|broadband
+  required|protocol|PLPs|hidden|hide in guide|^|`. Encrypted follows the
+  lock icon (the SLT's `protected`), broadband required the globe icon, and
+  PLPs come from the LMT. The existing lines are unchanged.
 - The SLT's service configuration (`configuration="Broadcast"` or
   `"Broadband"`) is read and shown in each service's details. A Broadband
   service gets the Internet Required icon even when the station leaves out
