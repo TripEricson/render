@@ -53,6 +53,9 @@
   required|protocol|PLPs|hidden|hide in guide|^|`. Encrypted follows the
   lock icon (the SLT's `protected`), broadband required the globe icon, and
   PLPs come from the LMT. The existing lines are unchanged.
+- The `ATSC3:` section starts with two signal-wide lines: `L1-BSID:` (the
+  L1 signaling's BSID, blank without L1; the `BSID:` line stays the SLT's)
+  and `CDT:` (1 if the capture has a Certification Data Table).
 - The SLT's service configuration (`configuration="Broadcast"` or
   `"Broadband"`) is read and shown in each service's details. A Broadband
   service gets the Internet Required icon even when the station leaves out

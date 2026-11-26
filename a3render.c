@@ -8829,6 +8829,18 @@ void generate_keydata_section(FILE *f) {
      * Encrypted follows the SLT's protected flag, as the lock icon does;
      * broadband required follows the globe icon (broadbandAccessRequired, or
      * a Broadband configuration). PLPs come from the LMT, blank without one. */
+    /* Signal-wide ATSC 3.0 details, ahead of the per-program lines:
+     * the L1-Basic/Detail BSID (blank when the capture has no L1 signaling;
+     * the BSID line above stays the SLT's) and whether a CDT (the station's
+     * signing certificates) is in the capture. */
+    const char* l1_bsid = "";
+    if (get_enhanced_l1_signaling_data()) l1_bsid = get_enhanced_l1_signaling_data()->l1_bsid;
+    else if (get_l1_signaling_data()) l1_bsid = get_l1_signaling_data()->l1_bsid;
+    int have_cdt = 0;
+    for (int i = 0; i < g_lls_table_count && !have_cdt; i++)
+        if (g_lls_tables[i].type == TABLE_TYPE_CDT) have_cdt = 1;
+    fprintf(f, "L1-BSID: %s\n", l1_bsid);
+    fprintf(f, "CDT: %d\n", have_cdt);
     fprintf(f, "ATSC3: %d\n", program_count);
     for (int i = 0; i < g_lls_table_count; i++) {
         if (g_lls_tables[i].type != TABLE_TYPE_SLT) continue;
