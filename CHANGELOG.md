@@ -48,6 +48,11 @@
   instead of being misread as IPv4.
 
 ### Report
+- The SLT's service configuration (`configuration="Broadcast"` or
+  `"Broadband"`) is read and shown in each service's details. A Broadband
+  service gets the Internet Required icon even when the station leaves out
+  `broadbandAccessRequired="true"`, which A/331 requires with it; that
+  omission is flagged.
 - KEYDATA: the video bitrate fields hold the minimum, average and maximum of
   the service's video stream from the Data Usage chart, in bits per second,
   instead of zeros. The Source field is left blank instead of holding the

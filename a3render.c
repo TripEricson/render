@@ -6013,6 +6013,9 @@ SltData* parse_slt(xmlDocPtr doc) {
             prop = xmlGetProp(cur_node, (const xmlChar *)"broadbandAccessRequired");
             if(prop) { service->broadbandAccessRequired = (strcmp((char*)prop, "true") == 0 || strcmp((char*)prop, "1") == 0); xmlFree(prop); }
 
+            prop = xmlGetProp(cur_node, (const xmlChar *)"configuration");
+            if(prop) { copy_str(service->configuration, sizeof(service->configuration), (char*)prop); xmlFree(prop); }
+
             prop = xmlGetProp(cur_node, (const xmlChar *)"hidden");
             if(prop) { service->hidden = (strcmp((char*)prop, "true") == 0 || strcmp((char*)prop, "1") == 0); xmlFree(prop); }
 
@@ -8966,6 +8969,13 @@ static void write_value_row(FILE* f, const char* label, const char* info, int wa
     fprintf(f, "</td><td%s>%s</td></tr>\n", warn ? " style='background-color: #fff3cd;'" : "", v);
 }
 
+/* A service needs an internet connection if the SLT says so, or if its
+ * configuration is Broadband (all components over HTTPS), which A/331 requires
+ * to come with broadbandAccessRequired="true" but stations don't always set. */
+static int service_needs_broadband(const ServiceInfo* svc) {
+    return svc->broadbandAccessRequired || strcasecmp(svc->configuration, "Broadband") == 0;
+}
+
 void generate_html_report(const char* filename) {
     FILE *f = fopen(filename, "w");
     if (f == NULL) {
@@ -9307,7 +9317,7 @@ void generate_html_report(const char* filename) {
             if (service->protected) {
                 strncat(service_name_with_icons, " <svg width='16' height='16' viewBox='0 0 24 24' fill='none' style='display:inline;vertical-align:middle;margin-left:2px;'><path d='M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM12 17c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM15.1 8H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z' fill='#f57c00'/><title>Encrypted</title></svg>", sizeof(service_name_with_icons) - strlen(service_name_with_icons) - 1);
             }
-            if (service->broadbandAccessRequired) {
+            if (service_needs_broadband(service)) {
                 strncat(service_name_with_icons, " <svg width='16' height='16' viewBox='0 0 24 24' fill='none' style='display:inline;vertical-align:middle;margin-left:2px;'><circle cx='12' cy='12' r='10' stroke='#1976d2' stroke-width='2' fill='none'/><ellipse cx='12' cy='12' rx='5' ry='10' stroke='#1976d2' stroke-width='1.5' fill='none'/><ellipse cx='12' cy='12' rx='10' ry='5' stroke='#1976d2' stroke-width='1.5' fill='none'/><line x1='2' y1='12' x2='22' y2='12' stroke='#1976d2' stroke-width='1.5'/><line x1='12' y1='2' x2='12' y2='22' stroke='#1976d2' stroke-width='1.5'/><title>Internet Required</title></svg>", sizeof(service_name_with_icons) - strlen(service_name_with_icons) - 1);
             }
             if (service->hidden) {
@@ -9385,7 +9395,7 @@ void generate_html_report(const char* filename) {
         if (service->protected) {
             strncat(service_header, " <svg width='20' height='20' viewBox='0 0 24 24' fill='none' style='display:inline;vertical-align:middle;margin-left:4px;'><path d='M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM12 17c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM15.1 8H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z' fill='#f57c00'/><title>Encrypted</title></svg>", sizeof(service_header) - strlen(service_header) - 1);
         }
-        if (service->broadbandAccessRequired) {
+        if (service_needs_broadband(service)) {
             strncat(service_header, " <svg width='20' height='20' viewBox='0 0 24 24' fill='none' style='display:inline;vertical-align:middle;margin-left:4px;'><circle cx='12' cy='12' r='10' stroke='#1976d2' stroke-width='2' fill='none'/><ellipse cx='12' cy='12' rx='5' ry='10' stroke='#1976d2' stroke-width='1.5' fill='none'/><ellipse cx='12' cy='12' rx='10' ry='5' stroke='#1976d2' stroke-width='1.5' fill='none'/><line x1='2' y1='12' x2='22' y2='12' stroke='#1976d2' stroke-width='1.5'/><line x1='12' y1='2' x2='12' y2='22' stroke='#1976d2' stroke-width='1.5'/><title>Internet Required</title></svg>", sizeof(service_header) - strlen(service_header) - 1);
         }
         if (service->hidden) {
@@ -9573,7 +9583,16 @@ void generate_html_report(const char* filename) {
         fprintf(f, "<li><strong>SLS Source:</strong> %s</li>\n", service->slsSourceIpAddress);
         fprintf(f, "<li><strong>SLS Protocol Version:</strong> %s.%s (%s)</li>\n", service->slsMajorProtocolVersion, service->slsMinorProtocolVersion, protocol_str);
         if (service->protected) fprintf(f, "<li><strong>Protected:</strong> Yes</li>\n");
-        if (service->broadbandAccessRequired) fprintf(f, "<li><strong>Broadband Required:</strong> Yes</li>\n");
+        if (service->configuration[0])
+            fprintf(f, "<li><strong>Configuration:</strong> %s%s</li>\n", service->configuration,
+                    strcasecmp(service->configuration, "Broadband") == 0 ? " (all components over the internet)" :
+                    strcasecmp(service->configuration, "Broadcast") == 0 ? " (all components over the air)" : "");
+        if (service->broadbandAccessRequired)
+            fprintf(f, "<li><strong>Broadband Required:</strong> Yes</li>\n");
+        else if (strcasecmp(service->configuration, "Broadband") == 0)
+            fprintf(f, "<li style='background-color: #fff3cd;'><strong>Broadband Required:</strong> not signaled. "
+                       "A/331 requires broadbandAccessRequired=\"true\" for a Broadband configuration, so a receiver "
+                       "may not know this service needs an internet connection.</li>\n");
         if (service->hidden) fprintf(f, "<li><strong>Hidden:</strong> Yes</li>\n");
         if (service->hideInGuide) fprintf(f, "<li><strong>Hide in Guide:</strong> Yes</li>\n");
         fprintf(f, "</ul>\n");

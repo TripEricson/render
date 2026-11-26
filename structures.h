@@ -109,6 +109,7 @@ typedef struct ServiceInfo {
     char sltSvcSeqNum[8];
     int protected;
     int broadbandAccessRequired;
+    char configuration[16];   /* SLT Service@configuration: "Broadcast", "Broadband" or empty */
     int hidden;
     int hideInGuide;
     struct ServiceInfo* next;
