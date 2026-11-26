@@ -64,7 +64,9 @@
 - KEYDATA: the video bitrate fields hold the minimum, average and maximum of
   the service's video stream from the Data Usage chart, in bits per second,
   instead of zeros. The Source field is left blank instead of holding the
-  service's signaling address. App-based services (category 3) that aren't
+  service's signaling address. The last field holds the number of audio
+  streams (the service's audio AdaptationSets: main, SAP, DVS...) instead of
+  always 1; it stays 1 when the service has no MPD to count from. App-based services (category 3) that aren't
   hidden, such as GameLoop and Roxi, are listed along with TV and audio.
 - The bitrate sparklines in Usage Analysis span the full width of the table.
 - The explanations in Input Info moved into "i" pop-ups next to each label.

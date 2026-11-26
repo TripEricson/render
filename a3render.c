@@ -8723,10 +8723,13 @@ void generate_keydata_section(FILE *f) {
                         }
                     }
                     
-                    // Find video and audio representations
+                    // Find video and audio representations, and count the audio
+                    // streams: one per audio AdaptationSet (main, SAP, DVS...)
+                    int audio_streams = 0;
                     if (service_mpd) {
                         MpdAdaptationSet* as = service_mpd->head_as;
                         while (as) {
+                            if (mpd_as_is_audio(as)) audio_streams++;
                             if (mpd_as_is_video(as) && !video_rep) {
                                 video_rep = find_highest_resolution_video(as);
                             } else if (mpd_as_is_audio(as) && !audio_rep) {
@@ -8816,8 +8819,9 @@ void generate_keydata_section(FILE *f) {
                         fprintf(f, "0|0|Unknown|Unknown|0|");
                     }
                     
-                    // End with language count and terminator
-                    fprintf(f, "1|^|\n");
+                    // End with the number of audio streams (1 when the service has no
+                    // MPD to count them from, as before) and the terminator
+                    fprintf(f, "%d|^|\n", audio_streams > 0 ? audio_streams : 1);
                 }
                 service = service->next;
             }
