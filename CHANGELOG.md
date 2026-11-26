@@ -69,6 +69,10 @@
 - Clearer wording for capture time vs. broadcast (media) time in the summary.
 
 ### Fixes
+- Signed Multi-Tables are read by their structure (LLS_table_id 0xFE:
+  per-table headers, then the signature length). Any LLS table with bytes
+  left over after its gzip data used to be listed as another "SMT Signature
+  Block" with a made-up length and an unknown algorithm.
 - RENDER could hang at 100% CPU on a corrupted metadataEnvelope (infinite loop
   in XML normalization).
 - MMT streams were counted twice in the data usage figures, which could put

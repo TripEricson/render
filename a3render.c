@@ -4903,17 +4903,84 @@ static const char* get_signature_algorithm_name(SignatureAlgorithm alg) {
  * @brief Processes the UDP payload of an LLS packet.
  * Enhanced to track Signed Multi-Table (SMT) containment.
  */
+/* Decompresses one gzip LLS table and stores it; 1 if a table was stored */
+static int lls_store_gzip_table(const u_char* gz, int avail, int* consumed) {
+    int decompressed_size = 0, consumed_size = 0;
+    *consumed = 0;
+    char* xml_content = decompress_gzip(gz, avail, &decompressed_size, &consumed_size);
+    if (!xml_content || consumed_size <= 0) { free(xml_content); return -1; }
+    *consumed = consumed_size;
+    int stored = 0;
+    TableType type = TABLE_TYPE_UNKNOWN;
+    void* parsed_data = NULL;
+    if (parse_xml(xml_content, decompressed_size, &type, &parsed_data, "LLS Global") == 0 && parsed_data) {
+        if (type == TABLE_TYPE_SLT) store_slt_destinations((SltData*)parsed_data);
+        store_unique_table(xml_content, decompressed_size, type, parsed_data, NULL, NULL, 0, -1);
+        stored = 1;
+    }
+    free(xml_content);
+    return stored;
+}
+
+/* A Signed Multi-Table (LLS_table_id 0xFE): after the 4-byte LLS header,
+ * payload count (8), then per table: LLS_table_id (8), version (8), length
+ * (16) and the gzip table, then signature_length (16) and the CMS signature.
+ * Returns 1 if the structure was parsed, 0 if it isn't a well-formed SMT. */
+static int process_lls_smt(const u_char* payload, int len) {
+    if (len < 7) return 0;
+    int pos = 4, count = payload[pos++];
+    for (int i = 0, p = pos; i < count; i++) {   /* check the layout first */
+        if (p + 4 > len) return 0;
+        int l = (payload[p + 2] << 8) | payload[p + 3];
+        p += 4 + l;
+        if (p > len) return 0;
+        if (i == count - 1) {
+            if (p + 2 > len) return 0;
+            int sl = (payload[p] << 8) | payload[p + 1];
+            if (p + 2 + sl > len) return 0;
+        }
+    }
+    int first_table_index = g_lls_table_count, tables = 0;
+    for (int i = 0; i < count; i++) {
+        int l = (payload[pos + 2] << 8) | payload[pos + 3];
+        const u_char* body = payload + pos + 4;
+        int used;
+        if (l > 2 && body[0] == 0x1f && body[1] == 0x8b && lls_store_gzip_table(body, l, &used) > 0) tables++;
+        pos += 4 + l;
+    }
+    int sig_len = (payload[pos] << 8) | payload[pos + 1];
+    const u_char* sig = payload + pos + 2;
+    if (sig_len <= 0) return 1;
+    SignatureData* sig_data = calloc(1, sizeof(SignatureData));
+    if (!sig_data) return 1;
+    sig_data->signature_len = sig_len;
+    sig_data->tables_covered = tables;
+    sig_data->is_cms_valid = (sig[0] == 0x30) ? 1 : 0;   /* CMS starts with a SEQUENCE */
+    sig_data->algorithm = detect_signature_algorithm(sig, sig_len);
+    snprintf(sig_data->algorithm_name, sizeof(sig_data->algorithm_name), "%s", get_signature_algorithm_name(sig_data->algorithm));
+    char sig_id[256];
+    snprintf(sig_id, sizeof(sig_id), "<Signature len=\"%d\" alg=\"%s\" tables=\"%d\"/>",
+             sig_len, sig_data->algorithm_name, tables);
+    int sig_index = g_lls_table_count;
+    store_unique_table(sig_id, strlen(sig_id), TABLE_TYPE_SIGNATURE, sig_data, NULL, NULL, 0, -1);
+    for (int i = first_table_index; i < sig_index; i++) {
+        g_lls_tables[i].is_in_smt = 1;
+        g_lls_tables[i].smt_signature_index = sig_index;
+    }
+    DBG_PRINTF("DEBUG SMT: Marked %d tables as signed (sig index %d, alg=%s)\n", tables, sig_index, sig_data->algorithm_name);
+    return 1;
+}
+
 void process_lls_payload(const u_char *payload, int len) {
+    /* Only a Signed Multi-Table carries a signature; it has its own layout */
+    if (len >= 7 && payload[0] == 0xFE && process_lls_smt(payload, len)) return;
+
     const u_char *payload_start = payload;
     const u_char *current_pos = payload;
     int remaining_len = len;
     int fragments_found = 0;
-    
-    // Track tables extracted from this LLS payload for SMT association
-    int first_table_index = g_lls_table_count;  // Remember where we started
-    int tables_in_this_payload = 0;
 
-    while (remaining_len > 10) { 
+    while (remaining_len > 10) {
         const u_char *gzip_header = NULL;
         for (int i = 0; i < remaining_len - 1; ++i) {
             if (current_pos[i] == 0x1f && current_pos[i+1] == 0x8b) {
@@ -4921,71 +4988,13 @@ void process_lls_payload(const u_char *payload, int len) {
                 break;
             }
         }
-
-        if (gzip_header) {
-            fragments_found++;
-            
-            int decompressed_size = 0;
-            int consumed_size = 0;
-            char *xml_content = decompress_gzip(gzip_header, remaining_len - (gzip_header - current_pos), &decompressed_size, &consumed_size);
-
-            if (xml_content && consumed_size > 0) {
-                TableType type = TABLE_TYPE_UNKNOWN;
-                void* parsed_data = NULL;
-                if(parse_xml(xml_content, decompressed_size, &type, &parsed_data, "LLS Global") == 0 && parsed_data) {
-                    if(type == TABLE_TYPE_SLT) {
-                        store_slt_destinations((SltData*)parsed_data);
-                    }
-                    // Store with is_in_smt=0 for now - we'll update after checking for signature
-                    store_unique_table(xml_content, decompressed_size, type, parsed_data, NULL, NULL, 0, -1);
-                    tables_in_this_payload++;
-                }
-                free(xml_content);
-                
-                current_pos = gzip_header + consumed_size;
-                remaining_len = len - (current_pos - payload_start);
-
-            } else {
-                break;
-            }
-        } else {
+        if (!gzip_header) break;
+        fragments_found++;
+        int consumed = 0;
+        if (lls_store_gzip_table(gzip_header, remaining_len - (int)(gzip_header - current_pos), &consumed) < 0 || consumed <= 0)
             break;
-        }
-    }
-
-    // Handle signature block - if present, this was a Signed Multi-Table (SMT)
-    if (fragments_found > 0 && remaining_len > 10) {
-        SignatureData* sig_data = calloc(1, sizeof(SignatureData));
-        if(sig_data) {
-            sig_data->signature_len = remaining_len;
-            sig_data->tables_covered = tables_in_this_payload;
-            
-            // Check if this looks like valid CMS (starts with SEQUENCE tag 0x30)
-            sig_data->is_cms_valid = (current_pos[0] == 0x30) ? 1 : 0;
-            
-            // Detect signature algorithm
-            sig_data->algorithm = detect_signature_algorithm(current_pos, remaining_len);
-            strncpy(sig_data->algorithm_name, get_signature_algorithm_name(sig_data->algorithm),
-                    sizeof(sig_data->algorithm_name) - 1);
-            sig_data->algorithm_name[sizeof(sig_data->algorithm_name) - 1] = '\0';
-            
-            char sig_id[256];
-            snprintf(sig_id, sizeof(sig_id), "<Signature len=\"%d\" alg=\"%s\" tables=\"%d\"/>", 
-                     remaining_len, sig_data->algorithm_name, tables_in_this_payload);
-            
-            // Store signature and get its index
-            int sig_index = g_lls_table_count;
-            store_unique_table(sig_id, strlen(sig_id), TABLE_TYPE_SIGNATURE, sig_data, NULL, NULL, 0, -1);
-            
-            // Go back and mark all tables from this SMT as signed
-            for (int i = first_table_index; i < sig_index; i++) {
-                g_lls_tables[i].is_in_smt = 1;
-                g_lls_tables[i].smt_signature_index = sig_index;
-            }
-            
-            DBG_PRINTF("DEBUG SMT: Marked %d tables as signed (sig index %d, alg=%s)\n", 
-                   tables_in_this_payload, sig_index, sig_data->algorithm_name);
-        }
+        current_pos = gzip_header + consumed;
+        remaining_len = len - (int)(current_pos - payload_start);
     }
 
     if (fragments_found == 0) {
