@@ -20,6 +20,7 @@ typedef struct {
     uint64_t first_number, last_number;   // lowest / highest segment number (TOI) seen
     uint32_t segments;                    // distinct segments seen
     uint32_t gaps;                        // missing numbers between first and last ($Number$ only)
+    uint32_t strays;                      // segments set aside: numbers far from the rest (bit errors)
     double   start_utc;                   // media start of the earliest segment, Unix seconds
     double   end_utc;                     // media end of the latest segment, Unix seconds
     int      start_from_tfdt, end_from_tfdt;

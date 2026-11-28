@@ -615,6 +615,39 @@ static int seg_cmp_t(const void* a, const void* b) {
     return (x[0] > y[0]) - (x[0] < y[0]);
 }
 
+static int cmp_u64(const void* a, const void* b) {
+    uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
+    return (x > y) - (x < y);
+}
+
+/* Segment numbers run on one by one, so a damaged TOI (a bit error the
+ * capture kept) lands far from the rest: 14721948 read as 283157511 puts the
+ * media's end in 2043. The run of numbers holding most segments, where no two
+ * neighbours are more than STRAY_GAP apart, is kept; the rest are set aside. */
+#define STRAY_GAP 10
+static void main_run(const Channel* c, const Ls* ls, uint64_t* lo, uint64_t* hi) {
+    *lo = 0; *hi = UINT64_MAX;
+    uint64_t* n = malloc(c->n * sizeof(uint64_t));
+    if (!n) return;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < c->n; i++) {
+        int is_init = 0;
+        for (int j = 0; j < ls->n_init; j++) is_init |= (ls->init_toi[j] == c->segs[i].toi);
+        if (!is_init) n[k++] = c->segs[i].toi;
+    }
+    if (k) {
+        qsort(n, k, sizeof(uint64_t), cmp_u64);
+        uint32_t best_s = 0, best_len = 0;
+        for (uint32_t s0 = 0, i = 1; i <= k; i++)
+            if (i == k || n[i] - n[i - 1] > STRAY_GAP) {
+                if (i - s0 > best_len) { best_len = i - s0; best_s = s0; }
+                s0 = i;
+            }
+        *lo = n[best_s]; *hi = n[best_s + best_len - 1];
+    }
+    free(n);
+}
+
 static int compute(Flow* f, Rep* r, SegTimeResult* out) {
     if (!f->have_mpd || !r) return 0;
     Ls* ls = NULL;
@@ -643,6 +676,8 @@ static int compute(Flow* f, Rep* r, SegTimeResult* out) {
 
     memset(out, 0, sizeof(*out));
     out->tsi = ls->tsi;
+    uint64_t run_lo = 0, run_hi = UINT64_MAX;
+    if (uses_number) main_run(c, ls, &run_lo, &run_hi);
     scopy(out->kind, sizeof(out->kind), r->kind);
     int have = 0;
     int64_t t_min = 0, t_max = 0, d_last = typ_d;
@@ -653,6 +688,7 @@ static int compute(Flow* f, Rep* r, SegTimeResult* out) {
         int is_init = 0;
         for (int k = 0; k < ls->n_init; k++) is_init |= (ls->init_toi[k] == s->toi);
         if (is_init) continue;
+        if (s->toi < run_lo || s->toi > run_hi) { out->strays++; continue; }
         out->segments++;
         if (s->toi < n_min) n_min = s->toi;
         if (s->toi > n_max) n_max = s->toi;

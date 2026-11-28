@@ -9834,6 +9834,7 @@ void generate_html_report(const char* filename) {
                                                    "(%u segments", (unsigned long long)st.first_number,
                                                 (unsigned long long)st.last_number, st.segments);
                                         if (st.gaps) fprintf(f, ", %u missing", st.gaps);
+                                        if (st.strays) fprintf(f, ", %u with a damaged number set aside", st.strays);
                                         fprintf(f, ", TSI %u)</li>\n", st.tsi);
                                         fprintf(f, "<li><strong>Media Time in Capture:</strong> %s &ndash; %s (%.1f s)</li>\n",
                                                 a, b, st.end_utc - st.start_utc);

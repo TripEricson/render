@@ -75,6 +75,11 @@
 - Clearer wording for capture time vs. broadcast (media) time in the summary.
 
 ### Fixes
+- A media segment whose number was damaged in the capture (a bit error in
+  its TOI) no longer stretches the segment range and the Broadcast Time of
+  the Media (one WPCH capture showed the media ending in 2043). Numbers far
+  from the run the rest of a stream's segments form are set aside, and the
+  report says how many.
 - Signed Multi-Tables are read by their structure (LLS_table_id 0xFE:
   per-table headers, then the signature length). Any LLS table with bytes
   left over after its gzip data used to be listed as another "SMT Signature
