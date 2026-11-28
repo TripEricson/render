@@ -54,7 +54,8 @@
   lock icon (the SLT's `protected`), broadband required the globe icon, and
   PLPs come from the LMT. The existing lines are unchanged.
 - The `ATSC3:` section starts with two signal-wide lines: `L1-BSID:` (the
-  L1 signaling's BSID, blank without L1; the `BSID:` line stays the SLT's)
+  L1 signaling's BSID; `-1` when the L1 signaling has none, `nif` when the
+  capture has no L1 signaling; the `BSID:` line stays the SLT's)
   and `CDT:` (1 if the capture has a Certification Data Table).
 - The SLT's service configuration (`configuration="Broadcast"` or
   `"Broadband"`) is read and shown in each service's details. A Broadband
