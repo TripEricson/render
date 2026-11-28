@@ -200,6 +200,7 @@ typedef struct MpdRepresentation {
     char sar[16];
     char scanType[32];
     char audioChannelCount[16];
+    char audioChannelLayout[200];   /* speakers from a Dolby channel mask, e.g. "5.1.4: L/R, C, ..." */
     char displayAspectRatio[16];
     DrmInfo* drmInfo;  
     SegmentTemplateData segmentTemplate;
@@ -838,6 +839,54 @@ int is_functionally_equivalent(const char* content1, const char* content2);
  * @param buffer_size Size of the output buffer
  * @return 1 if successfully decoded, 0 otherwise
  */
+/* The speaker layout of a Dolby channel mask: each bit is a speaker or a pair
+ * of speakers. Writes e.g. "5.1.4: L/R, C, Ls/Rs, Top front L/R, Top back L/R,
+ * LFE" (main.LFE.height) to g_channel_layout and returns the channel count. */
+typedef struct { unsigned bit; int n; char kind; const char* name; } SpeakerBit;   /* kind: m main, l LFE, h height */
+static char g_channel_layout[200];
+static int describe_channel_mask(unsigned mask, const SpeakerBit* t, int nt) {
+    int main_n = 0, lfe = 0, height = 0;
+    char list[180] = "";
+    for (int i = 0; i < nt; i++) if (mask & t[i].bit) {
+        if (t[i].kind == 'l') lfe += t[i].n; else if (t[i].kind == 'h') height += t[i].n; else main_n += t[i].n;
+        snprintf(list + strlen(list), sizeof(list) - strlen(list), "%s%s", list[0] ? ", " : "", t[i].name);
+    }
+    if (height) snprintf(g_channel_layout, sizeof(g_channel_layout), "%d.%d.%d: %s", main_n, lfe, height, list);
+    else snprintf(g_channel_layout, sizeof(g_channel_layout), "%d.%d: %s", main_n, lfe, list);
+    return main_n + lfe + height;
+}
+
+/* AC-3 / E-AC-3 (Dolby audio_channel_configuration:2011): 16 bits, the first
+ * (most significant) being L; 5.1 is F801. */
+static const SpeakerBit ac3_speakers[] = {
+    { 0x8000, 1, 'm', "L" }, { 0x4000, 1, 'm', "C" }, { 0x2000, 1, 'm', "R" },
+    { 0x1000, 1, 'm', "Ls" }, { 0x0800, 1, 'm', "Rs" }, { 0x0400, 2, 'm', "Lc/Rc" },
+    { 0x0200, 2, 'm', "Lrs/Rrs (rear)" }, { 0x0100, 1, 'm', "Cs (centre surround)" },
+    { 0x0040, 2, 'm', "Lsd/Rsd (surround direct)" }, { 0x0020, 2, 'm', "Lw/Rw (wide)" },
+    { 0x0080, 1, 'h', "Ts (top surround)" }, { 0x0010, 2, 'h', "Vertical height L/R" },
+    { 0x0008, 1, 'h', "Vertical height C" }, { 0x0004, 2, 'h', "Top surround L/R" },
+    { 0x0001, 1, 'l', "LFE" }, { 0x0002, 1, 'l', "LFE2" },
+};
+static void describe_ac3_mask(unsigned bitfield) {
+    describe_channel_mask(bitfield, ac3_speakers, (int)(sizeof(ac3_speakers) / sizeof(ac3_speakers[0])));
+}
+
+/* AC-4 (Dolby audio_channel_configuration:2015): the 24-bit
+ * presentation_channel_mask of ETSI TS 103 190-2, bit 0 first. 5.1 is 0x000047,
+ * 5.1.4 0x000077, stereo 0x000001. */
+static const SpeakerBit ac4_speakers[] = {
+    { 1u << 0, 2, 'm', "L/R" },            { 1u << 1, 1, 'm', "C" },
+    { 1u << 2, 2, 'm', "Ls/Rs" },          { 1u << 3, 2, 'm', "Lb/Rb (back)" },
+    { 1u << 15, 1, 'm', "Cb (centre back)" }, { 1u << 17, 2, 'm', "Lw/Rw (wide)" },
+    { 1u << 16, 2, 'm', "Lscr/Rscr (screen)" },
+    { 1u << 13, 2, 'm', "Bottom front L/R" }, { 1u << 14, 1, 'm', "Bottom front C" },
+    { 1u << 4, 2, 'h', "Top front L/R" },  { 1u << 7, 2, 'h', "Top middle L/R" },
+    { 1u << 5, 2, 'h', "Top back L/R" },   { 1u << 8, 2, 'h', "Top side L/R" },
+    { 1u << 9, 1, 'h', "Top front C" },    { 1u << 10, 1, 'h', "Top back C" },
+    { 1u << 11, 1, 'h', "Top C" },         { 1u << 18, 2, 'h', "Vertical height L/R" },
+    { 1u << 6, 1, 'l', "LFE" },            { 1u << 12, 1, 'l', "LFE2" },
+};
+
 static int decode_ac3_channel_config(const char* hex_value, char* channel_count, size_t buffer_size) {
     if (!hex_value || strlen(hex_value) != 4) return 0;
     
@@ -874,6 +923,7 @@ static int decode_ac3_channel_config(const char* hex_value, char* channel_count,
     if (bitfield & 0x0001) channels++;  // Bit 15: LFE
     
     snprintf(channel_count, buffer_size, "%d", channels);
+    describe_ac3_mask(bitfield);
     return 1;
 }
 
@@ -890,24 +940,11 @@ static int decode_ac3_channel_config(const char* hex_value, char* channel_count,
  */
 static int decode_ac4_channel_config(const char* hex_value, char* channel_count, size_t buffer_size) {
     if (!hex_value || strlen(hex_value) != 6) return 0;
-    
     unsigned int value = 0;
     if (sscanf(hex_value, "%06x", &value) != 1) return 0;
-    
-    // Map known AC-4 hex values to channel counts
-    switch (value) {
-        case 0x000002: snprintf(channel_count, buffer_size, "1"); break;   // 1.0 (C)
-        case 0x000001: snprintf(channel_count, buffer_size, "2"); break;   // 2.0 (L, R)
-        case 0x000047: snprintf(channel_count, buffer_size, "6"); break;   // 5.1
-        case 0x0000C7: snprintf(channel_count, buffer_size, "8"); break;   // 5.1.2
-        case 0x000077: snprintf(channel_count, buffer_size, "10"); break;  // 5.1.4
-        case 0x0000CF: snprintf(channel_count, buffer_size, "10"); break;  // 7.1.2
-        case 0x00007F: snprintf(channel_count, buffer_size, "12"); break;  // 7.1.4
-        default:
-            // Unknown value - store as-is
-            snprintf(channel_count, buffer_size, "%s", hex_value);
-            return 1;
-    }
+    int n = describe_channel_mask(value, ac4_speakers, (int)(sizeof(ac4_speakers) / sizeof(ac4_speakers[0])));
+    if (n > 0) snprintf(channel_count, buffer_size, "%d", n);
+    else { snprintf(channel_count, buffer_size, "%s", hex_value); g_channel_layout[0] = 0; }
     return 1;
 }
 
@@ -937,12 +974,14 @@ static int parse_audio_channel_config(xmlNodePtr audio_config_node, char* channe
     }
     
     int result = 0;
+    g_channel_layout[0] = 0;
     
     if (scheme_uri) {
         if (strstr((char*)scheme_uri, "tag:dolby.com,2014:dash:audio_channel_configuration:2011") != NULL) {
             // AC-3/Dolby Digital Plus - 4-digit hex bitfield
             result = decode_ac3_channel_config((char*)value, channel_count, buffer_size);
-        } else if (strstr((char*)scheme_uri, "urn:dolby:dash:audio_channel_configuration:2015") != NULL) {
+        } else if (strstr((char*)scheme_uri, "urn:dolby:dash:audio_channel_configuration:2015") != NULL ||
+                   strstr((char*)scheme_uri, "tag:dolby.com,2015:dash:audio_channel_configuration:2015") != NULL) {
             // AC-4 - 6-digit hex value
             result = decode_ac4_channel_config((char*)value, channel_count, buffer_size);
         } else if (strstr((char*)scheme_uri, "urn:mpeg:dash:23003:3:audio_channel_configuration:2011") != NULL ||
@@ -5778,6 +5817,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                             if(audio_config_node->type == XML_ELEMENT_NODE && 
                                xmlStrcmp(audio_config_node->name, (const xmlChar*)"AudioChannelConfiguration") == 0) {
                                 if (parse_audio_channel_config(audio_config_node, rep->audioChannelCount, sizeof(rep->audioChannelCount))) {
+                                    copy_str(rep->audioChannelLayout, sizeof(rep->audioChannelLayout), g_channel_layout);
                                     break;
                                 }
                             }
@@ -5791,6 +5831,7 @@ MpdData* parse_mpd(xmlDocPtr doc) {
                                 if(as_audio_config->type == XML_ELEMENT_NODE && 
                                    xmlStrcmp(as_audio_config->name, (const xmlChar*)"AudioChannelConfiguration") == 0) {
                                     if (parse_audio_channel_config(as_audio_config, rep->audioChannelCount, sizeof(rep->audioChannelCount))) {
+                                        copy_str(rep->audioChannelLayout, sizeof(rep->audioChannelLayout), g_channel_layout);
                                         break;
                                     }
                                 }
@@ -9804,7 +9845,12 @@ void generate_html_report(const char* filename) {
                                 if(strlen(rep->scanType) > 0) fprintf(f, "<li><strong>Scan Type:</strong> %s</li>\n", rep->scanType);
                                 if(strlen(rep->sar) > 0) fprintf(f, "<li><strong>Sample Aspect Ratio:</strong> %s</li>\n", rep->sar);
                                 if(strlen(rep->audioSamplingRate) > 0) fprintf(f, "<li><strong>Audio Sample Rate:</strong> %s Hz</li>\n", rep->audioSamplingRate);
-                                if(strlen(rep->audioChannelCount) > 0) fprintf(f, "<li><strong>Audio Channels:</strong> %s</li>\n", rep->audioChannelCount);
+                                if (strlen(rep->audioChannelCount) > 0) {
+                                    if (rep->audioChannelLayout[0])
+                                        fprintf(f, "<li><strong>Audio Channels:</strong> %s (%s)</li>\n", rep->audioChannelCount, rep->audioChannelLayout);
+                                    else
+                                        fprintf(f, "<li><strong>Audio Channels:</strong> %s</li>\n", rep->audioChannelCount);
+                                }
                                 
                                 fprintf(f, "<li><strong>Segment Template:</strong>");
                                 if(rep->segmentTemplate.timeline) {

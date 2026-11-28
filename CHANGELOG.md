@@ -48,6 +48,12 @@
   instead of being misread as IPv4.
 
 ### Report
+- When an MPD gives a Dolby channel mask (AC-4's
+  `audio_channel_configuration:2015`, or AC-3/E-AC-3's `:2011`), the MPD
+  details list the speakers as well as the count, e.g. "10 (5.1.4: L/R, C,
+  Ls/Rs, Top front L/R, Top back L/R, LFE)". The `tag:dolby.com,2015` form of
+  the AC-4 scheme is recognized, and AC-4 masks beyond the few listed before
+  get a real channel count instead of the hex value.
 - KEYDATA gains an `ATSC3:` section after the program lines, one line per
   program in the same order: `serviceId|channel|category|encrypted|broadband
   required|protocol|PLPs|hidden|hide in guide|^|`. Encrypted follows the
