@@ -81,6 +81,24 @@
 - Clearer wording for capture time vs. broadcast (media) time in the summary.
 
 ### Fixes
+- An MPD carried in a multipart service signaling package was dropped unless
+  its part began with one of a few expected tags. MPDs from shaka-packager,
+  which open with an XML comment, were never read: the service had no MPD
+  section, and KEYDATA showed the codec, resolution and audio as Unknown.
+  Any part that begins with `<` (after a byte-order mark or whitespace),
+  gzip data or MIME headers is now read; a part that is still skipped is
+  logged with its first bytes and headers under `-d`. The check that an MPD
+  or S-TSID arrived complete also accepts a namespace-prefixed closing tag
+  (`</mpd:MPD>`).
+- Each update of a live MPD was listed as its own instance (14 in a
+  one-minute capture). The `UTCTiming` value, the packager's clock, changes
+  on every update and is now ignored when removing duplicates, as are
+  SegmentTimeline entries; MPDs with a namespace-prefixed root are now
+  compared the same way. The update with the newest `publishTime` is kept.
+- A Representation without a `scanType` attribute was reported as interlaced
+  in KEYDATA (a 59.94 fps 3840x2160 stream showed as `2160i`) and with
+  neither `i` nor `p` in the service summary. Both now show `p` unless the
+  MPD says `scanType="interlaced"`.
 - A media segment whose number was damaged in the capture (a bit error in
   its TOI) no longer stretches the segment range and the Broadcast Time of
   the Media (one WPCH capture showed the media ending in 2043). Numbers far
