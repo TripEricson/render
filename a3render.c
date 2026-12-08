@@ -3455,6 +3455,22 @@ int normalize_xml_content(const char* xml_content, char* normalized_buffer, size
             } 
         } 
         
+        // Normalize UTCTiming values: a live MPD carries the packager's wall-clock
+        // time (e.g. urn:mpeg:dash:utc:direct:2014) and it changes on every update.
+        char* ut = normalized_buffer;
+        while ((ut = strstr(ut, "UTCTiming")) != NULL) {
+            char* tag_end = strchr(ut, '>');
+            if (!tag_end) break;
+            char* v = ut;
+            while ((v = strstr(v, "value=\"")) != NULL && v < tag_end) {
+                v += 7;
+                char* q = strchr(v, '"');
+                if (!q || q > tag_end) break;
+                while (v < q) *v++ = 'X';
+            }
+            ut = tag_end;
+        }
+
         // Normalize SegmentTimeline t values - CONSISTENT WITH PUBLISHTIME
         // Normalize ALL t attributes anywhere in the document
         char* pos = normalized_buffer;
