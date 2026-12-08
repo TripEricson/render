@@ -3410,8 +3410,34 @@ int normalize_xml_content(const char* xml_content, char* normalized_buffer, size
         }
     }
     
-    // For MPD: normalize publishTime and timeline t values
-    if (strstr(normalized_buffer, "<MPD")) {
+    // For MPD (root may be namespace-prefixed, e.g. <mpd:MPD>): normalize
+    // publishTime, drop SegmentTimeline contents (live MPDs add/remove <S>
+    // entries on every update) and normalize t values.
+    if (strstr(normalized_buffer, "<MPD") || strstr(normalized_buffer, ":MPD ") || strstr(normalized_buffer, ":MPD>")) {
+        
+        // Empty every SegmentTimeline: keep "<[p:]SegmentTimeline ...>" and its
+        // closing tag, remove everything between them.
+        char* tl = normalized_buffer;
+        while ((tl = strstr(tl, "SegmentTimeline")) != NULL) {
+            // Must be an opening tag: preceded by '<' or "<prefix:"
+            char* lt = tl;
+            while (lt > normalized_buffer && lt[-1] != '<' && lt[-1] != '/' && !isspace((unsigned char)lt[-1]) && lt[-1] != '>') lt--;
+            if (lt == normalized_buffer || lt[-1] != '<') { tl += 15; continue; }
+            char* open_end = strchr(tl, '>');
+            if (!open_end) break;
+            if (open_end[-1] == '/') { tl = open_end + 1; continue; }   // <SegmentTimeline/>
+            open_end++;
+            char* close = strstr(open_end, "SegmentTimeline>");
+            if (!close) break;
+            // Back up to the start of "</" or "</prefix:"
+            char* close_start = close;
+            while (close_start > open_end && close_start[-1] != '<') close_start--;
+            if (close_start > open_end) close_start--;            // at '<'
+            if (close_start > open_end) {
+                memmove(open_end, close_start, strlen(close_start) + 1);
+            }
+            tl = open_end + 1;
+        }
         
         // Normalize publishTime
         char* publish_start = strstr(normalized_buffer, "publishTime=\"");
