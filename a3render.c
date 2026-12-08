@@ -9638,9 +9638,8 @@ void generate_html_report(const char* filename) {
                     MpdRepresentation* rep = find_highest_resolution_video(as);
                     if (rep && strlen(rep->width) > 0 && strlen(rep->height) > 0) {
                         fprintf(f, "<div><strong>Video:</strong> %sx%s", rep->width, rep->height);
-                        if (strlen(rep->scanType) > 0) {
-                            fprintf(f, "%c", (strcmp(rep->scanType, "progressive") == 0) ? 'p' : 'i');
-                        }
+                        // A missing scanType means progressive; interlaced video says so.
+                        fprintf(f, "%c", (strcmp(rep->scanType, "interlaced") == 0) ? 'i' : 'p');
                         if (strlen(rep->frameRate) > 0) {
                             // Parse fractional frame rates like "60000/1001"
                             if (strchr(rep->frameRate, '/')) {
