@@ -8879,7 +8879,8 @@ void generate_keydata_section(FILE *f) {
                     
                     // Video information
                     if (video_rep && strlen(video_rep->width) > 0 && strlen(video_rep->height) > 0) {
-                        char scan_type = (strlen(video_rep->scanType) > 0 && strcmp(video_rep->scanType, "progressive") == 0) ? 'p' : 'i';
+                        // A missing scanType means progressive; interlaced video says so.
+                        char scan_type = (strlen(video_rep->scanType) > 0 && strcmp(video_rep->scanType, "interlaced") == 0) ? 'i' : 'p';
                         fprintf(f, "0|0|%s|%s%c|%sx%s|", 
                                video_rep->codecs, 
                                video_rep->height, scan_type,
