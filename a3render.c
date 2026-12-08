@@ -4564,25 +4564,35 @@ void process_mime_object(uint32_t toi, const uint8_t* buffer, size_t size, const
                     process_mime_object(toi, payload_start, payload_len, nested_boundary, destIp, destPort);
                 } else {
                     // Standard leaf processing (XML, etc.)
-                    // Validate this looks like valid XML before processing
+                    // Look past a UTF-8 byte-order mark and leading whitespace, then accept
+                    // anything that starts like an XML element or declaration, a gzip stream,
+                    // or Content- headers. A fixed list of root-element prefixes used to reject
+                    // valid parts, e.g. an MPD with a namespace-prefixed root (<mpd:MPD ...>).
+                    // parse_xml() decides what the document actually is.
+                    const uint8_t* check = payload_start;
+                    size_t check_len = payload_len;
+                    if (check_len >= 3 && check[0] == 0xEF && check[1] == 0xBB && check[2] == 0xBF) {
+                        check += 3; check_len -= 3;
+                    }
+                    while (check_len > 0 && isspace(*check)) { check++; check_len--; }
+
                     int looks_valid = 0;
-                    if (payload_len > 5) {
-                        if (memcmp(payload_start, "<?xml", 5) == 0 ||
-                            memcmp(payload_start, "<S-TSID", 7) == 0 ||
-                            memcmp(payload_start, "<MPD", 4) == 0 ||
-                            memcmp(payload_start, "<FDT-", 5) == 0 ||
-                            memcmp(payload_start, "<HELD", 5) == 0 ||
-                            // Also accept if it has Content- headers (sometimes stripped but good safety)
-                            memcmp(payload_start, "Content-", 8) == 0) {
+                    if (check_len > 5) {
+                        if (check[0] == '<' ||
+                            (check[0] == 0x1f && check[1] == 0x8b) ||   // gzip
+                            memcmp(check, "Content-", 8) == 0) {
                             looks_valid = 1;
                         }
                     }
-                    
+
                     if (!looks_valid) {
-                        DBG_PRINTF("WARN MIME: Part %d doesn't look like valid XML, skipping\n", part_count);
+                        DBG_PRINTF("WARN MIME: Part %d doesn't look like valid XML, skipping (len=%zu, first bytes:", part_count, payload_len);
+                        for (size_t b = 0; b < payload_len && b < 16; b++) DBG_PRINTF(" %02x", payload_start[b]);
+                        DBG_PRINTF(")\n  Part headers: %.*s\n", (int)(headers_len < 300 ? headers_len : 300), (const char*)headers_start);
                         // Fall through to update current_pos
                     } else {
-                        process_terminal_payload(toi, payload_start, payload_len, destIp, destPort, 0, 0);
+                        // Hand over the trimmed payload (BOM/leading whitespace removed).
+                        process_terminal_payload(toi, check, check_len, destIp, destPort, 0, 0);
                     }
                 }
             }
@@ -5159,6 +5169,25 @@ void store_slt_destinations(SltData* slt_data) {
 }
 
 /**
+ * @brief True if s[0..n) contains a closing tag for `tag`, with or without a
+ * namespace prefix: </MPD> or </mpd:MPD>.
+ */
+static int has_closing_tag(const char* s, size_t n, const char* tag) {
+    size_t tl = strlen(tag);
+    for (size_t i = 0; i + 3 + tl <= n; i++) {
+        if (s[i] != '<' || s[i + 1] != '/') continue;
+        size_t k = i + 2;
+        size_t local = k;
+        while (k < n && (isalnum((unsigned char)s[k]) || s[k] == '-' || s[k] == '_' || s[k] == ':')) {
+            if (s[k] == ':') local = k + 1;
+            k++;
+        }
+        if (k < n && s[k] == '>' && k - local == tl && memcmp(s + local, tag, tl) == 0) return 1;
+    }
+    return 0;
+}
+
+/**
  * @brief Checks if a table is unique and stores it if so.
  */
 /* Index of the stored tables by a hash of (type, content). The duplicate check
@@ -5212,14 +5241,14 @@ void store_unique_table(const char* content, int len, TableType type, void* pars
         const char* last_200 = content + (len > 200 ? len - 200 : 0);
         size_t check_len = len > 200 ? 200 : len;
         
-        if (type == TABLE_TYPE_MPD && !memmem(last_200, check_len, "</MPD>", 6)) {
+        if (type == TABLE_TYPE_MPD && !has_closing_tag(last_200, check_len, "MPD")) {
             DBG_PRINTF("WARN: Rejecting incomplete MPD (no closing tag), len=%d\n", len);
             DBG_PRINTF("Last 200 chars: %.*s\n", (int)check_len, last_200);
             free_parsed_data(&(LlsTable){ .type = type, .parsed_data = parsed_data });
             return;
         }
         
-        if (type == TABLE_TYPE_STSID && !memmem(last_200, check_len, "</S-TSID>", 9)) {
+        if (type == TABLE_TYPE_STSID && !has_closing_tag(last_200, check_len, "S-TSID")) {
             DBG_PRINTF("WARN: Rejecting incomplete S-TSID (no closing tag), len=%d, dest=%s:%s\n", 
                    len, destIp ? destIp : "N/A", destPort ? destPort : "N/A");
             DBG_PRINTF("Last 200 chars: %.*s\n", (int)check_len, last_200);
