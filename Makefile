@@ -18,7 +18,7 @@ HEADERS = structures.h mmt.h input.h plp.h l1_detail_parser.h crypto.h esg.h bps
 TARGET = render
 
 # Default target: build the executable
-all: $(TARGET) dbgmerge
+all: $(TARGET)
 
 # Build the executable from object files
 $(TARGET): $(OBJS)
@@ -28,13 +28,9 @@ $(TARGET): $(OBJS)
 %.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# Standalone tool: merge debug captures from several tuners (needs libxml2 and zlib, like render)
-dbgmerge: dbgmerge.c mpd_timing.c mpd_timing.h
-	$(CC) -O2 -Wall $(shell pkg-config --cflags libxml-2.0) -o $@ dbgmerge.c mpd_timing.c $(shell pkg-config --libs libxml-2.0) -lz -lm
-
 # Target to clean up the build directory
 clean:
-	rm -f $(TARGET) $(OBJS) dbgmerge
+	rm -f $(TARGET) $(OBJS)
 
 # Target to rebuild everything from scratch
 rebuild: clean all
