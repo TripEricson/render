@@ -2,6 +2,11 @@
 
 ## 0.4.2
 
+### Building
+- Builds on macOS: the Makefile finds Homebrew's OpenSSL, and compiles
+  libhdhomerun into a static library from a `libhdhomerun` folder cloned
+  from SiliconDust (see the README). The Linux build is unchanged.
+
 ### Debug files
 - Packet times come from the transmitter's L1 time when the HDHomeRun debug
   capture carries it (one record per frame), so Capture Start, Capture
